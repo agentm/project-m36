@@ -857,6 +857,7 @@ Test-Suite test-isomorphic-schemas
 
 Test-Suite test-atomable
     import: commontest
+    other-modules: TutorialD.Interpreter.TestBase
     type: exitcode-stdio-1.0
     main-is: Relation/Atomable.hs
 
