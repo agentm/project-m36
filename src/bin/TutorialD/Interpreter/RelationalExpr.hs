@@ -2,7 +2,6 @@ module TutorialD.Interpreter.RelationalExpr where
 import Text.Megaparsec
 import Control.Monad.Combinators.Expr
 import ProjectM36.Base
-import ProjectM36.AttributeNamesExprBase
 import ProjectM36.Interpreter
 import TutorialD.Interpreter.Base
 import TutorialD.Interpreter.Types

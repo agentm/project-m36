@@ -1,10 +1,11 @@
-{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE OverloadedStrings, FlexibleContexts #-}
 import SQL.Interpreter.Select
 import ProjectM36.SQL.Convert
 import ProjectM36.SQL.Select
 import TutorialD.Interpreter.RODatabaseContextOperator
 import TutorialD.Interpreter.DatabaseContextExpr
 import ProjectM36.RelationalExpression
+import ProjectM36.RelationalExpression.Types
 import ProjectM36.DatabaseContext.Types hiding (DatabaseContextFunctionUtils(..))
 import SQL.Interpreter.DBUpdate
 import SQL.Interpreter.CreateTable
@@ -16,7 +17,6 @@ import ProjectM36.DatabaseContext
 import ProjectM36.NormalizeExpr
 import ProjectM36.Client hiding (typeConstructorMapping)
 import ProjectM36.SQLDatabaseContext
-import ProjectM36.DatabaseContextExpr
 import ProjectM36.Base
 import ProjectM36.Relation
 import qualified ProjectM36.Attribute as A
@@ -25,7 +25,7 @@ import Test.HUnit
 import Text.Megaparsec
 import qualified Data.Text as T
 import qualified Data.Map as M
-import TutorialD.Printer
+--import TutorialD.Printer
 import Data.Functor.Identity
 import System.Random
 
@@ -60,7 +60,7 @@ testSelect :: Test
 testSelect = TestCase $ do
   -- check that SQL and tutd compile to same thing
   let sqlDBContext = dateExamples { relationVariables = Identity (M.singleton "snull" (ExistingRelation sNullRelVar)) <> relationVariables dateExamples }
-  (tgraph,transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
+  (tgraph, _transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
   (sess, conn) <- dateExamplesConnection emptyNotificationCallback
   
   let readTests = [{-
@@ -293,15 +293,14 @@ testSelect = TestCase $ do
         gre_graph = tgraph,
         gre_extra = mempty }
       typeF expr = do
-        let gfExpr = runProcessExprM (TransactionMarker transId) (processRelationalExpr expr)
-        runGraphRefRelationalExprM gfEnv (typeForGraphRefRelationalExpr gfExpr)
+        runGraphRefRelationalExprM gfEnv (normalizeM expr >>= typeForGraphRefRelationalExpr)
       parseTutd tutd = do
         case parse (dataFrameP <* eof) "test" tutd of
           Left err -> assertFailure (errorBundlePretty err)
           Right x -> do
             pure x        
       check (sql, equivalent_tutd, confirmation_tutd) = do
-        print sql
+--        print sql
         --parse SQL
         query <- case parse (queryP <* eof) "test" sql of
           Left err -> assertFailure (errorBundlePretty err)
@@ -319,7 +318,7 @@ testSelect = TestCase $ do
 
         --print ("selectAsRelExpr"::String, queryAsRelExpr)
         --print ("expected: "::String, pretty tutdAsDFExpr)
-        print ("actual  : "::String, renderPretty queryAsDFExpr)
+--        print ("actual  : "::String, renderPretty queryAsDFExpr)
         assertEqual (T.unpack sql) tutdAsDFExpr queryAsDFExpr
         --check that the expression can actually be executed
         eEvald <- executeDataFrameExpr sess conn tutdAsDFExpr
@@ -337,7 +336,7 @@ testSelect = TestCase $ do
 testCreateTable :: Test
 testCreateTable = TestCase $ do
   let sqlDBContext = dateExamples { relationVariables = Identity (M.singleton "snull" (ExistingRelation sNullRelVar)) <> relationVariables dateExamples }
-  (tgraph,transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
+  (tgraph, _transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
 
   let createTableTests = [
         --no columns
@@ -375,8 +374,7 @@ testCreateTable = TestCase $ do
         gre_graph = tgraph,
         gre_extra = mempty }
       typeF expr = do
-        let gfExpr = runProcessExprM (TransactionMarker transId) (processRelationalExpr expr)
-        runGraphRefRelationalExprM gfEnv (typeForGraphRefRelationalExpr gfExpr)
+        runGraphRefRelationalExprM gfEnv (normalizeM expr >>= typeForGraphRefRelationalExpr)
             
       check (sql, equivalent_tutd) = do
         --parse SQL
@@ -392,7 +390,7 @@ testCreateTable = TestCase $ do
           Right x -> do
             --print ("convert SQL->tutd:"::String, x)
             pure x
-        print sql
+--        print sql
         assertEqual "create table SQL" tutdAsDFExpr queryAsDFExpr
 
   mapM_ check createTableTests
@@ -403,7 +401,7 @@ testDBUpdate = TestCase $ do
                                       Identity (M.singleton "snull" (ExistingRelation sNullRelVar)) <> relationVariables dateExamples,
                                     typeConstructorMapping = typeConstructorMapping dateExamples <> Identity nullTypeConstructorMapping
                                   }
-  (tgraph,transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
+  (tgraph, _transId) <- freshTransactionGraph (toDatabaseContext sqlDBContext)
 
   let updateTests = [
         -- simple insert with no nulls
@@ -441,8 +439,7 @@ testDBUpdate = TestCase $ do
         let reEnv = mkRelationalExprEnv sqlDBContext tgraph in
           optimizeAndEvalRelationalExpr reEnv-}
       typeF expr = do
-        let gfExpr = runProcessExprM (TransactionMarker transId) (processRelationalExpr expr)
-        runGraphRefRelationalExprM gfEnv (typeForGraphRefRelationalExpr gfExpr)
+        runGraphRefRelationalExprM gfEnv (normalizeM expr >>= typeForGraphRefRelationalExpr)
             
       check (sql, equivalent_tutd) = do
         --parse SQL
@@ -458,7 +455,7 @@ testDBUpdate = TestCase $ do
           Right x -> do
             --print ("convert SQL->tutd:"::String, x)
             pure x
-        print sql
+--        print sql
         assertEqual "db update SQL" tutdAsDFExpr queryAsDFExpr
 
   mapM_ check updateTests
@@ -489,14 +486,11 @@ dateExamplesConnection callback = do
       case eSessionId of
         Left err -> error (show err)
         Right sessionId -> do
-          case databaseContextAsDatabaseContextExpr (toDatabaseContext dateExamples) emptyTransactionGraph of
-            Left err -> assertFailure (show err)
-            Right dbexpr -> do
-              executeDatabaseContextExpr sessionId conn dbexpr >>= eitherFail
-              --add a relvar with some nulls
-              executeDatabaseContextExpr sessionId conn addNullTable >>= eitherFail
-              commit sessionId conn >>= eitherFail
-              pure (sessionId, conn)
+          executeDatabaseContextExpr sessionId conn dateExamplesAsDatabaseContextExpr >>= eitherFail
+          --add a relvar with some nulls
+          executeDatabaseContextExpr sessionId conn addNullTable >>= eitherFail
+          commit sessionId conn >>= eitherFail
+          pure (sessionId, conn)
 
 eitherFail :: Either RelationalError a -> IO ()
 eitherFail (Left err) = assertFailure (show err)

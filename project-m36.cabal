@@ -598,7 +598,13 @@ Test-Suite test-sql
         SQL.Interpreter.Delete,
         SQL.Interpreter.DropTable,
         SQL.Interpreter.Insert,
-        SQL.Interpreter.Update
+        SQL.Interpreter.Update,
+        TutorialD.Interpreter.Base,
+        TutorialD.Interpreter.DatabaseContextExpr,
+        TutorialD.Interpreter.RODatabaseContextOperator,
+        TutorialD.Interpreter.RelationalExpr,
+        TutorialD.Interpreter.Types,
+        TutorialD.Printer
     Build-Depends: base, HUnit, Cabal, containers, hashable, unordered-containers, mtl, vector, time, bytestring, uuid, stm, deepseq, deepseq-generics, parallel, cassava, attoparsec, gnuplot, directory, temporary, haskeline, megaparsec, text, base64-bytestring, data-interval, filepath, stm-containers, list-t, project-m36, project-m36-tutoriald, random, MonadRandom, semigroups, parser-combinators, prettyprinter, scientific, recursion-schemes
     
 Test-Suite test-tutoriald
