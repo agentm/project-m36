@@ -17,7 +17,7 @@ import qualified ProjectM36.Attribute as A
 
 import Control.Monad.Except
 import qualified Data.Map as M
-import Control.Monad.Reader (local)
+import Control.Monad.Reader (local, ask)
 import Data.Kind (Type)
 
 import Debug.Trace
@@ -76,16 +76,22 @@ instance NormalizableAttributeNames (RelationalExprBase (AttributeNamesExprBase 
       Ungroup ungname expr' ->
         Ungroup ungname <$> normalizeAttributeNames expr'
       Restrict rpredExpr expr' -> do
+
         normExpr <- normalizeAttributeNames expr'
         exprType' <- typeForGraphRefRelationalExpr (fmap (const UncommittedContextMarker) normExpr)
-        let env = mergeAttributesIntoGraphRefRelationalExprEnv (attributes exprType')         
+        let env = mergeAttributesIntoGraphRefRelationalExprEnv (attributes exprType') 
+
         Restrict <$> local env (normalizeAttributeNames rpredExpr) <*> pure normExpr
       Equals exprA exprB ->
         Equals <$> normalizeAttributeNames exprA <*> normalizeAttributeNames exprB
       NotEquals exprA exprB ->
         NotEquals <$> normalizeAttributeNames exprA <*> normalizeAttributeNames exprB
-      Extend extendTuplesExpr expr' ->
-        Extend <$> normalizeAttributeNames extendTuplesExpr <*> normalizeAttributeNames expr'
+      Extend extendTuplesExpr expr' -> do
+        normSubExpr <- normalizeAttributeNames expr'
+        exprType' <- typeForGraphRefRelationalExpr (fmap (const UncommittedContextMarker) normSubExpr)
+        let env = mergeAttributesIntoGraphRefRelationalExprEnv (attributes exprType')
+        
+        Extend <$> local env (normalizeAttributeNames extendTuplesExpr) <*> normalizeAttributeNames expr'
       With withNamesAssocs expr' ->
         With <$> normalizeAttributeNames withNamesAssocs <*> normalizeAttributeNames expr'
 
@@ -254,8 +260,11 @@ instance NormalizableAttributeNames (AtomExprBase (AttributeNamesExprBase GraphR
         pure $ NakedAtomExpr atom
       FunctionAtomExpr fName atomExprs a ->
         FunctionAtomExpr fName <$> mapM normalizeAttributeNames atomExprs  <*> pure a
-      RelationAtomExpr expr' ->
-        RelationAtomExpr <$> normalizeAttributeNames expr'
+      RelationAtomExpr expr' -> do
+        normSubExpr <- normalizeAttributeNames expr'
+        relType <- typeForGraphRefRelationalExpr normSubExpr
+        let env = mergeAttributesIntoGraphRefRelationalExprEnv (attributes relType)
+        RelationAtomExpr <$> local env (normalizeAttributeNames expr')
       IfThenAtomExpr ifE thenE elseE ->
         IfThenAtomExpr <$> normalizeAttributeNames ifE <*> normalizeAttributeNames thenE <*> normalizeAttributeNames elseE
       ConstructedAtomExpr dConsName atomExprs a ->
@@ -409,7 +418,7 @@ instance NormalizableAttributeNames (AtomExprBase (AttributeNamesExprBase ()) ()
         pure $ NakedAtomExpr atom
       FunctionAtomExpr fName atomExprs a ->
         FunctionAtomExpr fName <$> mapM normalizeAttributeNames atomExprs  <*> pure a
-      RelationAtomExpr expr' ->
+      RelationAtomExpr expr' -> do
         RelationAtomExpr <$> normalizeAttributeNames expr'
       IfThenAtomExpr ifE thenE elseE ->
         IfThenAtomExpr <$> normalizeAttributeNames ifE <*> normalizeAttributeNames thenE <*> normalizeAttributeNames elseE
@@ -574,7 +583,7 @@ instance NormalizableAttributeNames (RelationalExprBase (AttributeNamesExprBase 
         Union <$> normalizeAttributeNames exprA <*> normalizeAttributeNames exprB
       Join exprA exprB ->
         Join <$> normalizeAttributeNames exprA <*> normalizeAttributeNames exprB
-      Rename renameAssocs expr' ->
+      Rename renameAssocs expr' -> do
         Rename renameAssocs <$> normalizeAttributeNames expr'
       Difference exprA exprB ->
         Difference <$> normalizeAttributeNames exprA <*> normalizeAttributeNames exprB
@@ -630,7 +639,8 @@ instance NormalizableAttributeNames (AtomExprBase (AttributeNamesExprBase GraphR
         pure $ NakedAtomExpr atom
       FunctionAtomExpr fName atomExprs a ->
         FunctionAtomExpr fName <$> mapM normalizeAttributeNames atomExprs  <*> pure a
-      RelationAtomExpr expr' -> RelationAtomExpr <$> normalizeAttributeNames expr'
+      RelationAtomExpr expr' -> do
+        RelationAtomExpr <$> normalizeAttributeNames expr'
       IfThenAtomExpr ifE thenE elseE ->
         IfThenAtomExpr <$> normalizeAttributeNames ifE <*> normalizeAttributeNames thenE <*> normalizeAttributeNames elseE
       ConstructedAtomExpr dConsName atomExprs a ->
