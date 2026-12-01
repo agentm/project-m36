@@ -731,11 +731,9 @@ checkConstraints normRelExprF context transId graph@(TransactionGraph graphHeads
       typeSuper <- runGfRel (typeForGraphRefRelationalExpr supersetExprNorm)
       when (typeSub /= typeSuper) (Left (wrapIncDepErr (RelationTypeMismatchError (attributes typeSub) (attributes typeSuper))))
 
-      supersetExprNorm <- normE supersetExpr
-      subsetExprNorm <- normE subsetExpr
       let gfEnv' = freshGraphRefRelationalExprEnv (Just context) potentialGraph
-          superRes = runGraphRefRelationalExprM gfEnv' (evalGraphRefRelationalExpr supersetExprNorm)
-          subRes = runGraphRefRelationalExprM gfEnv' (evalGraphRefRelationalExpr subsetExprNorm)
+--          superRes = runGraphRefRelationalExprM gfEnv' (evalGraphRefRelationalExpr supersetExprNorm)
+--          subRes = runGraphRefRelationalExprM gfEnv' (evalGraphRefRelationalExpr subsetExprNorm)
       
       checkExpr <- normE (Equals supersetExpr (Union subsetExpr supersetExpr))
       let gfEvald = runGraphRefRelationalExprM gfEnv' (evalGraphRefRelationalExpr checkExpr)
@@ -905,7 +903,7 @@ evalGraphRefAtomExpr _ (NakedAtomExpr atom) = pure atom
 evalGraphRefAtomExpr tupIn (FunctionAtomExpr funcName' arguments tid) = do
   argTypes <- mapM (typeForGraphRefAtomExpr (tupleAttributes tupIn)) arguments
   graph <- gfGraph
-  context <- gfDatabaseContextForMarker tid
+  context <-  gfDatabaseContextForMarker tid
   functions <- either throwError pure $ resolveDBC' graph context atomFunctions
   func <- either throwError pure (atomFunctionForName funcName' functions)
   let expectedArgCount = length (funcType func) - 1
@@ -1141,7 +1139,7 @@ evalGraphRefTupleExprs mAttrs (TupleExprs fixedMarker tupleExprL) = do
                    SingularTransactionRef commonTransId -> do
                      ctx <- gfDatabaseContextForMarker commonTransId
                      getTypeConsMap ctx
-                   NoTransactionsRef -> do 
+                   NoTransactionsRef -> do
                      ctx <- gfDatabaseContextForMarker fixedMarker
                      getTypeConsMap ctx
   -- if there are multiple transaction markers in the TupleExprs, then we can't assume a single type constructor mapping- this could be improved in the future, but if all the tuples are fully resolved, then we don't need further resolution                     

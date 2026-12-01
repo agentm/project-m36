@@ -74,7 +74,7 @@ testAutomergeFailure = TestCase $ do
   
   _ <- checkEither $ executeRelationalExpr sessionPastId conn (RelationVariable "s" ())
   
-  assertEqual "merge failure" (Left (InclusionDependencyCheckError "s_pkey" Nothing)) mergeRes
+  assertEqual "merge failure" (Left (InclusionDependencyCheckError "s_pkey" InclusionDependencyCheckNotTrueError)) mergeRes
   
 --reported as #128
 testAutomergeReconnect :: Test

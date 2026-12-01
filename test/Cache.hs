@@ -102,7 +102,7 @@ testExpensiveExpr = TestCase $ do
       expensiveResult = mkRelationFromList (attributesFromList [Attribute "expensive" TextAtomType]) [[TextAtom "test"]]
   before <- getCurrentTime
   result1 <- executeTransGraphRelationalExpr session conn expensiveExpr
-  
+
   assertEqual "first expensive run" expensiveResult result1
   after <- getCurrentTime  
   let firstDiff = diffUTCTime after before

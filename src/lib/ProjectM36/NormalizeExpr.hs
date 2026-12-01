@@ -1249,7 +1249,7 @@ instance NormalizableTransactionMarker TransGraphAtomExpr where
   type Ret TransGraphAtomExpr =
     Either RelationalError (AtomExprBase (AttributeNamesExprBase GraphRefTransactionMarker) GraphRefTransactionMarker)
 
-  normalizeTransactionMarker m@(_graph, marker) expr =
+  normalizeTransactionMarker m@(graph, marker) expr =
     case expr of
       AttributeAtomExpr aname ->
         pure (AttributeAtomExpr aname)
@@ -1257,8 +1257,8 @@ instance NormalizableTransactionMarker TransGraphAtomExpr where
         pure (SubrelationAttributeAtomExpr aname aname2)
       NakedAtomExpr atom ->
         pure (NakedAtomExpr atom)
-      FunctionAtomExpr fname atomExprs _tlookup ->
-        FunctionAtomExpr fname <$> mapM (normalizeTransactionMarker m) atomExprs <*> pure marker
+      FunctionAtomExpr fname atomExprs tLookup ->
+        FunctionAtomExpr fname <$> mapM (normalizeTransactionMarker m) atomExprs <*> findTransId graph tLookup
       RelationAtomExpr relExpr ->
         RelationAtomExpr <$> normalizeTransactionMarker m relExpr
       IfThenAtomExpr a b c ->
@@ -1266,8 +1266,8 @@ instance NormalizableTransactionMarker TransGraphAtomExpr where
         normalizeTransactionMarker m a <*>
         normalizeTransactionMarker m b <*>
         normalizeTransactionMarker m c
-      ConstructedAtomExpr dConsName atomExprs _tLookup ->
-        ConstructedAtomExpr dConsName <$> mapM (normalizeTransactionMarker m) atomExprs <*> pure marker
+      ConstructedAtomExpr dConsName atomExprs tLookup ->
+        ConstructedAtomExpr dConsName <$> mapM (normalizeTransactionMarker m) atomExprs <*> findTransId graph tLookup
 
 
 findTransId :: TransactionGraph -> TransactionIdLookup -> Either RelationalError GraphRefTransactionMarker
@@ -1280,7 +1280,8 @@ transGraphNormalizeM ::
     Args x ~ (TransactionGraph, GraphRefTransactionMarker),
     Ret x ~ Either RelationalError y,
     NormalizableAttributeNames y,
-    MonadError RelationalError (AttributeNamesM y)
+    MonadError RelationalError (AttributeNamesM y),
+    Show y
   ) =>
   (TransactionGraph, GraphRefTransactionMarker) ->
   x ->
@@ -1290,6 +1291,7 @@ transGraphNormalizeM graphAndMarker expr =
     Left err -> throwError err
     Right norm1 ->
       normalizeAttributeNames norm1
+
 
 normalizeE :: 
   (

@@ -1,6 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 import Test.HUnit
 import ProjectM36.Base
+import ProjectM36.AttributeNamesExprBase (RelationalExpr)
 import System.Exit
 import Prettyprinter
 import Data.Map (fromList)
@@ -31,7 +32,7 @@ testPretty :: String -> RelationalExpr -> Test
 testPretty tutdStr relExprADT =
   TestCase $ do
     let relExprStr = show (pretty relExprADT)
-    print relExprStr
+--    print relExprStr
     roundTrip <- parseRelExpr relExprStr
     {-tutdIn <- parseRelExpr tutdStr
      print ("tutd parsed", tutdIn)-}

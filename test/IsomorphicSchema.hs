@@ -1,11 +1,14 @@
 import Test.HUnit
 import ProjectM36.Base
+import ProjectM36.AttributeNamesExprBase (RelationalExpr)
+import ProjectM36.NormalizeExpr
 import ProjectM36.Error
 import ProjectM36.ValueMarker
 import ProjectM36.IsomorphicSchema.Types
 import ProjectM36.IsomorphicSchema
 import ProjectM36.Relation
 import ProjectM36.RelationalExpression
+import ProjectM36.RelationalExpression.Types
 import ProjectM36.TransactionGraph
 import ProjectM36.StaticOptimizer
 import ProjectM36.DatabaseContext
@@ -38,6 +41,11 @@ assertMaybe x msg = case x of
   Nothing -> assertFailure msg >> undefined
   Just x' -> pure x'
 -}
+
+isoTestRunRelationalExpr :: GraphRefRelationalExprEnv -> RelationalExpr -> Either RelationalError Relation
+isoTestRunRelationalExpr env expr = do
+  expr' <- runGraphRefRelationalExprM env (normalizeM expr)
+  optimizeAndEvalGraphRefRelationalExpr env expr'
   
 -- create some potential schemas which should not be accepted  
 testSchemaValidation :: Test
@@ -64,9 +72,9 @@ testIsoRename = TestCase $ do
   let isomorphsAtoB = [IsoRename "emp" "employee", 
                        IsoRename "department" "department"]
       unionExpr = Union (RelationVariable "emp" ()) (RelationVariable "department" ())
-      env = mkRelationalExprEnv ctx graph
+      env = freshGraphRefRelationalExprEnv (Just ctx) graph
   relExpr <- assertEither (applyRelationalExprSchemaIsomorphs isomorphsAtoB unionExpr)
-  let relResult = optimizeAndEvalRelationalExpr env relExpr
+  let relResult = isoTestRunRelationalExpr env relExpr
   assertEqual "employee relation morph" (Right relationTrue) relResult
   
 testIsoRestrict :: Test
@@ -85,28 +93,28 @@ testIsoRestrict = TestCase $ do
   bossRel <- assertEither $ runRelationalExprM reenv (evalRelationalExpr (Restrict predicate (ExistingRelation emprel)))
   nonBossRel <- assertEither $ runRelationalExprM reenv (evalRelationalExpr (Restrict (NotPredicate predicate) (ExistingRelation emprel)))
             
-  let schemaA = mkRelationalExprEnv baseContext graph
+  let schemaAEnv = freshGraphRefRelationalExprEnv (Just baseContext) graph
       baseContext = DBC.empty {
         relationVariables = ValueMarker $ M.fromList [("nonboss", ExistingRelation nonBossRel),
                                         ("boss", ExistingRelation bossRel)]
         }
       isomorphsAtoB = [IsoRestrict "employee" predicate ("boss", "nonboss")]
-      schemaB = Schema isomorphsAtoB
+      schemaBEnv = Schema isomorphsAtoB
       bossq = RelationVariable "boss" ()
       nonbossq = RelationVariable "nonboss" ()
       employeeq = RelationVariable "employee" ()
       unionq = Union bossq nonbossq
   empExpr <- assertEither (applyRelationalExprSchemaIsomorphs isomorphsAtoB employeeq)
-  let empResult = evalRelExpr (evalRelationalExpr empExpr)
-      unionResult = evalRelExpr (evalRelationalExpr unionq)
-      evalRelExpr = runRelationalExprM schemaA
+  let empResult = evalRelExpr empExpr
+      unionResult = evalRelExpr unionq
+      evalRelExpr = isoTestRunRelationalExpr schemaAEnv
   assertEqual "boss/nonboss isorestrict" unionResult empResult
   --execute database context expr
   bobRel <- assertEither (mkRelationFromList empattrs [[TextAtom "Bob", TextAtom ""]])
   let schemaBInsertExpr = Insert "employee" (ExistingRelation bobRel)
   schemaBInsertExpr' <- assertEither (processDatabaseContextExprInSchema (Schema isomorphsAtoB) schemaBInsertExpr)
   let evalDBCExpr expr' = runDatabaseContextEvalMonad baseContext dbcenv (optimizeAndEvalDatabaseContextExpr False expr')
-      dbcenv = mkDatabaseContextEvalEnv transId graph dbcfuncutils
+      dbcenv = mkDatabaseContextEvalEnv transId graph dbcfuncutils normalize' checkConstraints
       dbcfuncutils = DatabaseContextFunctionUtils {
         executeDatabaseContextExpr = error "test dbc expr",
         executeRelationalExpr = error "test relexpr"
@@ -114,14 +122,14 @@ testIsoRestrict = TestCase $ do
   --execute the expression against the schema and compare against the base context
   dbcState <- assertEither $ evalDBCExpr schemaBInsertExpr'
   let postInsertContext = dbc_context dbcState
-      expectedRel = runRelationalExprM postInsertEnv (evalRelationalExpr (Union (RelationVariable "boss" ()) (RelationVariable "nonboss" ())))
-      postInsertEnv = mkRelationalExprEnv postInsertContext graph
+      expectedRel = isoTestRunRelationalExpr postInsertEnv (Union (RelationVariable "boss" ()) (RelationVariable "nonboss" ()))
+      postInsertEnv = freshGraphRefRelationalExprEnv (Just postInsertContext) graph
   processedExpr <- assertEither (processRelationalExprInSchema (Schema isomorphsAtoB) (RelationVariable "employee" ()))
-  let processedRel = runRelationalExprM postInsertEnv (evalRelationalExpr processedExpr)
+  let processedRel = isoTestRunRelationalExpr postInsertEnv processedExpr
   assertEqual "insert bob boss" expectedRel processedRel
 
   -- test that we can render isomorphic schema metadata
-  let rvTypes = relationVariablesAsRelationInSchema baseContext schemaB graph
+  let rvTypes = relationVariablesAsRelationInSchema baseContext schemaBEnv graph
       rvattrs = attributesFromList [Attribute "name" TextAtomType, Attribute "attributes" (RelationAtomType subrelattrs)]
       subrelattrs = attributesFromList [Attribute "attribute" TextAtomType, Attribute "type" TextAtomType]
       expectedTypes = mkRelationFromList rvattrs 
@@ -142,7 +150,7 @@ testIsoUnion = TestCase $ do
                 [TextAtom "Scooter", IntegerAtom 49],
                 [TextAtom "Auto", IntegerAtom 200],
                 [TextAtom "Tractor", IntegerAtom 500]]
-  let env = mkRelationalExprEnv (toDatabaseContext $ DBC.basicDatabaseContext {
+  let env = freshGraphRefRelationalExprEnv (Just $ toDatabaseContext $ DBC.basicDatabaseContext {
         relationVariables = Identity $ M.singleton "motor" (ExistingRelation motorsRel)
         }
         ) graph
@@ -150,9 +158,9 @@ testIsoUnion = TestCase $ do
       splitIsomorphs = [IsoUnion ("lowpower", "highpower") splitPredicate "motor",
                         IsoRename "true" "true",
                         IsoRename "false" "false"]
-      lowmotors = runRelationalExprM env (evalRelationalExpr (Restrict splitPredicate (RelationVariable "motor" ())))
-      highmotors = runRelationalExprM env (evalRelationalExpr (Restrict (NotPredicate splitPredicate) (RelationVariable "motor" ())))
-      relResult expr = runRelationalExprM env (evalRelationalExpr expr)
+      lowmotors = isoTestRunRelationalExpr env (Restrict splitPredicate (RelationVariable "motor" ()))
+      highmotors = isoTestRunRelationalExpr env (Restrict (NotPredicate splitPredicate) (RelationVariable "motor" ()))
+      relResult expr = isoTestRunRelationalExpr env expr
   lowpowerExpr <- assertEither (processRelationalExprInSchema (Schema splitIsomorphs) (RelationVariable "lowpower" ()))
   lowpowerRel <- assertEither (relResult lowpowerExpr)
   highpowerExpr <- assertEither (processRelationalExprInSchema (Schema splitIsomorphs) (RelationVariable "highpower" ()))

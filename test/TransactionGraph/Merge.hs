@@ -17,6 +17,10 @@ import ProjectM36.RelationalExpression
 import ProjectM36.StaticOptimizer
 import ProjectM36.Transaction.Types
 import ProjectM36.DatabaseContext.Fields
+import ProjectM36.TransactionGraph.Merge
+import ProjectM36.RelationalExpression.Types
+import ProjectM36.TransactionGraph.FindTransaction
+import ProjectM36.NormalizeExpr
 
 import qualified Data.ByteString.Lazy as BS
 import System.Exit
@@ -141,7 +145,7 @@ testSubGraphToFirstAncestorMoreTransactions = TestCase $ do
   
 -- add another relvar to branchB
   branchBTrans <- assertMaybe (transactionForHead "branchB" graph) "failed to get branchB head"
-  let env = mkDatabaseContextEvalEnv (transactionId branchBTrans) graph dudFunctionUtils
+  let env = mkDatabaseContextEvalEnv (transactionId branchBTrans) graph dudFunctionUtils normalize' checkConstraints
       branchBContext = concreteDatabaseContext branchBTrans
   updatedBranchBContext <- case runDatabaseContextEvalMonad branchBContext env (optimizeAndEvalDatabaseContextExpr True (Assign "branchBOnlyRelvar" (ExistingRelation relationTrue))) of
     Left err -> assertFailure (show err) >> undefined
@@ -176,7 +180,7 @@ testSelectedBranchMerge = TestCase $ do
   
   -- add a relvar "branchBOnlyRelvar" to branchB only
   branchBTrans <- assertMaybe (transactionForHead "branchB" graph) "failed to get branchB head"
-  let env = mkDatabaseContextEvalEnv (transactionId branchBTrans) graph dudFunctionUtils
+  let env = mkDatabaseContextEvalEnv (transactionId branchBTrans) graph dudFunctionUtils normalize' checkConstraints
       branchBContext = concreteDatabaseContext branchBTrans  
   updatedBranchBContext <- case runDatabaseContextEvalMonad branchBContext env (optimizeAndEvalDatabaseContextExpr True (Assign "branchBOnlyRelvar" (ExistingRelation relationTrue))) of
     Left err -> assertFailure (show err) >> undefined
@@ -184,7 +188,7 @@ testSelectedBranchMerge = TestCase $ do
     -- add the transaction with the "branchBOnlyRelvar" to the graph at transaction ID 3
   (_, graph') <- addTransaction "testSelectedBranchMerge" "branchB" (createTrans (fakeUUID' BranchB 2) (TI.singleParent (transactionId branchBTrans) testTime) updatedBranchBContext) graph
   --create the merge transaction in the graph
-  let eGraph' = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3 {-new trans ID-}) (fakeUUID' BranchB 2 {-add transaction to parent ID-}) (SelectedBranchMergeStrategy "branchA") (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
+  let eGraph' = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3 {-new trans ID-}) (fakeUUID' BranchB 2 {-add transaction to parent ID-}) checkConstraints (SelectedBranchMergeStrategy "branchA") (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
       gfEnv = freshGraphRefRelationalExprEnv Nothing graph'
       
   (_, graph'') <- assertEither "testSelectedBranchMerge" eGraph'
@@ -223,7 +227,7 @@ testUnionPreferMergeStrategy = TestCase $ do
   (_, graph') <- addTransaction "testUnionPreferMergeStrategy" "branchA" (createTrans (fakeUUID [3]) (TI.singleParent (transactionId branchATrans) testTime) branchAContext) graph
   (_, graph'') <- addTransaction "testUnionPreferMergeStrategy2" "branchB" (createTrans (fakeUUID [4]) (TI.singleParent (transactionId branchBTrans) testTime) branchBContext) graph'
   -- validate that the conflict is hidden because we preferred a branch
-  let merged = runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [3]) (UnionPreferMergeStrategy "branchB") (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
+  let merged = runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [3]) checkConstraints (UnionPreferMergeStrategy "branchB") (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
       env = freshGraphRefRelationalExprEnv Nothing graph''
   case merged of
     Left err -> assertFailure ("expected merge success: " ++ show err)
@@ -252,7 +256,7 @@ testUnionMergeStrategyOnRelVars = TestCase $ do
       branchBOnlyRelVarName = "branchBOnlyRelVar"
   (_, graph') <- addTransaction "testUnionMergeStrategy" "branchB" (createTrans (fakeUUID [3]) (TI.singleParent (transactionId branchBTrans) testTime) updatedBranchBContext) graph
   let env = freshGraphRefRelationalExprEnv Nothing graph'
-  (UncommittedTransaction trans, graph'') <- assertEither "testUnionMergeStrategy" $ runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [10]) UnionMergeStrategy (MergeHeadNames {sourceHead = "branchA", targetHead = "branchB" })
+  (UncommittedTransaction trans, graph'') <- assertEither "testUnionMergeStrategy" $ runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [10]) checkConstraints UnionMergeStrategy (MergeHeadNames {sourceHead = "branchA", targetHead = "branchB" })
   branchBRVs' <- assertEither "testUnionMergeStrategy3" $ resolveDBC' graph'' (concreteDatabaseContext trans) relationVariables
   let rvExpr = fromMaybe (error "branchOnlyBRelVarName") $ M.lookup branchBOnlyRelVarName branchBRVs'
       rvRel = fromRight (error "rvRel") $ runGraphRefRelationalExprM reEnv (evalGraphRefRelationalExpr rvExpr)
@@ -286,7 +290,7 @@ testUnionMergeStrategyOnInclusionDependencies = TestCase $ do
   (_, graph'') <- addTransaction "testUnionMergeStrategy4" "branchB" (createTrans (fakeUUID' BranchB 2) (TI.singleParent (transactionId branchBTrans) testTime) updatedBranchBContext) graph'
 
   -- merge branchA to branchB
-  let eMergeGraph = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3{- newid -}) (fakeUUID' BranchB 2{-parentid-}) UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
+  let eMergeGraph = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3{- newid -}) (fakeUUID' BranchB 2{-parentid-}) checkConstraints UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
       gfEnv = freshGraphRefRelationalExprEnv Nothing graph''
 
 --  putStrLn $ showGraphStructureX False graph'
@@ -331,10 +335,10 @@ testUnionMergeStrategyOnInclusionDependenciesConflict = TestCase $ do
   -- add to branchB
   (_, graph'') <- addTransaction "testUnionMergeStrategy10" "branchB" (createTrans (fakeUUID' BranchB 2) (TI.singleParent (transactionId branchBTrans) testTime) conflictContextB) graph'
   -- perform merge, expect conflict
-  let failingMerge = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3) (fakeUUID' BranchA 2) UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
+  let failingMerge = runGraphRefRelationalExprM gfEnv $ mergeTransactions testTime (fakeUUID' BranchB 3) (fakeUUID' BranchA 2) checkConstraints UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
       gfEnv = freshGraphRefRelationalExprEnv Nothing graph''
 
-  putStrLn $ showGraphStructureX False graph''
+--  putStrLn $ showGraphStructureX False graph''
   case failingMerge of
     Right _ -> assertFailure "expected merge failure"
     Left err -> assertEqual "merge failure" err (MergeTransactionError (StrategyViolatesComponentMergeError InclusionDependenciesField incDepName))
@@ -366,10 +370,10 @@ testUnionMergeIncDepViolation = TestCase $ do
   (_, graph'') <- addTransaction "testUnionMergeIncDepViolation2" "branchA" (createTrans (fakeUUID [4]) (TI.singleParent (transactionId branchATrans) testTime) branchAContext) graph'
   
   --check that the union merge fails due to a violated constraint
-  let eMerge = runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [3]) UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
+  let eMerge = runGraphRefRelationalExprM env $ mergeTransactions testTime (fakeUUID [5]) (fakeUUID [3]) checkConstraints UnionMergeStrategy (MergeHeadNames { sourceHead = "branchA", targetHead = "branchB" })
       env = freshGraphRefRelationalExprEnv Nothing graph''
   case eMerge of
-    Left (InclusionDependencyCheckError incDepName' Nothing) -> assertEqual "incdep violation name" incDepName incDepName'
+    Left (InclusionDependencyCheckError incDepName' InclusionDependencyCheckNotTrueError) -> assertEqual "incdep violation name" incDepName incDepName'
     Left err -> assertFailure ("other error: " ++ show err)
     Right _ -> assertFailure "constraint violation missing"
 
