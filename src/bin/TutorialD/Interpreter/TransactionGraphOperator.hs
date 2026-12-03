@@ -1,7 +1,7 @@
 {-# LANGUAGE GADTs #-}
 module TutorialD.Interpreter.TransactionGraphOperator where
 import TutorialD.Interpreter.Base
-import ProjectM36.TransactionGraph hiding (autoMergeToHead)
+import ProjectM36.TransactionGraph
 import ProjectM36.Client as C
 import ProjectM36.Interpreter
 import ProjectM36.Base

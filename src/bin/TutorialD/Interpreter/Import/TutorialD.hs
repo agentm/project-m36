@@ -1,5 +1,4 @@
 module TutorialD.Interpreter.Import.TutorialD where
-import ProjectM36.Base
 import ProjectM36.Interpreter
 import ProjectM36.AttributeNamesExprBase
 import TutorialD.Interpreter.Import.Base
