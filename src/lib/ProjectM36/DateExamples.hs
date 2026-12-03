@@ -30,7 +30,7 @@ dateExamples = DatabaseContext {
 -- used when loading via tutd
 dateExamplesAsDatabaseContextExpr :: DatabaseContextExpr
 dateExamplesAsDatabaseContextExpr =
-  let relVarsExprs = map (\(name, rel) -> Assign name rel) (M.toList dateRelationVariables)
+  let relVarsExprs = map (uncurry Assign) (M.toList dateRelationVariables)
       incDepsExprs = map (uncurry AddInclusionDependency) (M.toList dateInclusionDependencies)
       in
   MultipleExpr (relVarsExprs <> incDepsExprs)

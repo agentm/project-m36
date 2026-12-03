@@ -27,7 +27,7 @@ mkDatabaseContextExpr ::
  
   Either RelationalError (DatabaseContextExprBase attrNames marker rol)
 mkDatabaseContextExpr relVars incDeps = do
-  let relVarsExprs = map (\(name, rel) -> Assign name rel) (M.toList relVars)
+  let relVarsExprs = map (uncurry Assign) (M.toList relVars)
       incDepsExprs = map (uncurry AddInclusionDependency) (M.toList incDeps)  
   pure $ MultipleExpr (relVarsExprs <> incDepsExprs)
 

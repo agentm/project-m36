@@ -1,5 +1,5 @@
 -- | Functions to convert all types of expresions into their GraphRef- equivalents.
-{-# LANGUAGE MultiParamTypeClasses, TypeFamilies, FlexibleInstances, RankNTypes, FlexibleContexts, TypeOperators #-}
+{-# LANGUAGE MultiParamTypeClasses, TypeFamilies, FlexibleInstances, RankNTypes, FlexibleContexts, TypeOperators, TupleSections #-}
 module ProjectM36.NormalizeExpr where
 import ProjectM36.Base (GraphRefTransactionMarker, RelationalExprBase(..), RestrictionPredicateExprBase(..), WithNameExprBase(..), AttributeNamesExprBase(..), AttributeNamesExprBase(..), DatabaseContextExprBase(..), DatabaseContextIOExprBase(..), ExtendTupleExprBase(..), AtomExprBase(..), TupleExprsBase(..), TupleExprBase(..), AttributeExprBase(..), AttributeNames, WithNamesAssocsBase , AttributeNamesExprBase(..), AttributeNameAtomExprMapBase, InclusionDependencyBase(..), GraphRefTransactionMarker(..), Relation(..))
 import ProjectM36.Relation (attributes)
@@ -17,10 +17,10 @@ import qualified ProjectM36.Attribute as A
 
 import Control.Monad.Except
 import qualified Data.Map as M
-import Control.Monad.Reader (local, ask)
+import Control.Monad.Reader (local)
 import Data.Kind (Type)
-
-import Debug.Trace
+import Data.Bifunctor (bimap)
+import Control.Monad (void)
 
 class NormalizableAttributeNames a where
   -- | convert AttributeNamesExpr -> AttributeNames (removing expressions to calculate attribute names)
@@ -35,7 +35,7 @@ instance NormalizableAttributeNames (RelationalExprBase AttributeNames a) where
   type AttributeNamesM (RelationalExprBase AttributeNames a) =
     GraphRefRelationalExprM
     
-  normalizeAttributeNames expr = pure expr
+  normalizeAttributeNames = pure 
 
 instance NormalizableAttributeNames (RelationalExprBase (AttributeNamesExprBase ()) ()) where
   type AttributeNamesResult (RelationalExprBase (AttributeNamesExprBase ()) ()) =
@@ -142,7 +142,7 @@ instance NormalizableAttributeNames (WithNamesAssocsBase (AttributeNamesExprBase
   
   normalizeAttributeNames assocs = do
     let mapper (WithNameExpr rv tm,
-                relExpr) = (,) <$> pure (WithNameExpr rv tm) <*> normalizeAttributeNames relExpr
+                relExpr) = (WithNameExpr rv tm,) <$> normalizeAttributeNames relExpr
     mapM mapper assocs
 
 ---
@@ -287,7 +287,7 @@ instance NormalizableAttributeNames (WithNamesAssocsBase (AttributeNamesExprBase
   
   normalizeAttributeNames assocs = do
     let mapper (WithNameExpr rv tm,
-                relExpr') = (,) <$> pure (WithNameExpr rv tm) <*> normalizeAttributeNames relExpr'
+                relExpr') = (WithNameExpr rv tm,) <$> normalizeAttributeNames relExpr'
     mapM mapper assocs
 
 instance NormalizableAttributeNames (AttributeNamesExprBase GraphRefTransactionMarker) where
@@ -439,7 +439,7 @@ instance NormalizableAttributeNames (AttributeNameAtomExprMapBase (AttributeName
           case runGraphRefRelationalExprM gfEnv (normalizeAttributeNames expr) of
             Left err -> throwError err
             Right val -> pure val
-        mapper (k,v) = (,) <$> pure k <*> normAtomExpr v
+        mapper (k,v) = (k,) <$> normAtomExpr v
     M.fromList <$> mapM mapper (M.toList map')
 
 ---
@@ -533,7 +533,7 @@ instance NormalizableAttributeNames (AttributeNameAtomExprMapBase (AttributeName
           case runGraphRefRelationalExprM gfEnv (normalizeAttributeNames expr) of
             Left err -> throwError err
             Right val -> pure val
-        mapper (k,v) = (,) <$> pure k <*> normAtomExpr v
+        mapper (k,v) = (k,) <$> normAtomExpr v
     M.fromList <$> mapM mapper (M.toList map')
 
 
@@ -654,7 +654,7 @@ instance NormalizableAttributeNames (WithNamesAssocsBase (AttributeNamesExprBase
   
   normalizeAttributeNames assocs = do
     let mapper (WithNameExpr rv tm,
-                relExpr) = (,) <$> pure (WithNameExpr rv tm) <*> normalizeAttributeNames relExpr
+                relExpr) = (WithNameExpr rv tm,) <$> normalizeAttributeNames relExpr
     mapM mapper assocs
 
 instance NormalizableAttributeNames (ExtendTupleExprBase (AttributeNamesExprBase GraphRefTransactionMarker) ()) where
@@ -703,7 +703,7 @@ instance NormalizableAttributeNames (DatabaseContextIOExprBase a) where
   type AttributeNamesM (DatabaseContextIOExprBase a) =
     DatabaseContextIOEvalMonad
   
-  normalizeAttributeNames expr = pure expr
+  normalizeAttributeNames = pure 
         
 ---------------------------------------------------      
 class NormalizableTransactionMarker a where
@@ -722,7 +722,7 @@ instance NormalizableTransactionMarker (RelationalExprBase (AttributeNamesExprBa
                  Args x ~ GraphRefTransactionMarker
                 )
              => x -> Ret x
-        norm expr' = normalizeTransactionMarker marker expr'
+        norm = normalizeTransactionMarker marker
         in    
     case expr of
       MakeRelationFromExprs mAttrExprs tupleExprs -> do
@@ -764,9 +764,7 @@ instance NormalizableTransactionMarker (RelationalExprBase (AttributeNamesExprBa
       Extend extendExpr expr' -> 
         Extend (norm extendExpr) (norm expr')
       With views expr' -> do
-        let evaldViews = map (\(wnexpr, vexpr) ->
-                                 (norm wnexpr, norm vexpr)
-                             ) views
+        let evaldViews = map (bimap norm norm) views
         With evaldViews (norm expr')
 
 instance NormalizableTransactionMarker (RestrictionPredicateExprBase (AttributeNamesExprBase ()) ()) where
@@ -836,8 +834,8 @@ instance NormalizableTransactionMarker (WithNamesAssocsBase (AttributeNamesExprB
   type Ret (WithNamesAssocsBase (AttributeNamesExprBase ()) ()) =
     WithNamesAssocsBase (AttributeNamesExprBase GraphRefTransactionMarker) GraphRefTransactionMarker
   
-  normalizeTransactionMarker marker assocs =
-    map mapper assocs
+  normalizeTransactionMarker marker =
+    map mapper
     where
       mapper (withExpr, relExpr) =
         (normalizeTransactionMarker marker withExpr,
@@ -954,7 +952,7 @@ instance NormalizableTransactionMarker (AttributeNameAtomExprMapBase (AttributeN
   type Ret (AttributeNameAtomExprMapBase (AttributeNamesExprBase ()) ()) =
     AttributeNameAtomExprMapBase (AttributeNamesExprBase GraphRefTransactionMarker) GraphRefTransactionMarker
     
-  normalizeTransactionMarker marker attrAtomMap = fmap (normalizeTransactionMarker marker) attrAtomMap
+  normalizeTransactionMarker marker = fmap (normalizeTransactionMarker marker) 
 
 instance NormalizableTransactionMarker (AttributeExprBase ()) where
   type Args (AttributeExprBase ()) = GraphRefTransactionMarker
@@ -982,8 +980,8 @@ instance NormalizableTransactionMarker (RestrictionPredicateExprBase AttributeNa
     GraphRefTransactionMarker
   type Ret (RestrictionPredicateExprBase AttributeNames ()) =
     RestrictionPredicateExprBase AttributeNames GraphRefTransactionMarker
-  normalizeTransactionMarker marker expr =
-    fmap (const marker) expr
+  normalizeTransactionMarker marker =
+    fmap (const marker)
 
 
 -- attributes already normalized
@@ -993,7 +991,7 @@ instance NormalizableTransactionMarker (RelationalExprBase AttributeNames ()) wh
   type Ret (RelationalExprBase AttributeNames ()) =
     RelationalExprBase AttributeNames GraphRefTransactionMarker
     
-  normalizeTransactionMarker marker expr = fmap (const marker) expr
+  normalizeTransactionMarker marker = fmap (const marker) 
 
 instance NormalizableTransactionMarker (DatabaseContextExprBase AttributeNames () r) where
   type Args (DatabaseContextExprBase AttributeNames () r) =
@@ -1052,7 +1050,7 @@ instance NormalizableTransactionMarker (AttributeNameAtomExprMapBase AttributeNa
   type Ret (AttributeNameAtomExprMapBase AttributeNames ()) =
     AttributeNameAtomExprMapBase AttributeNames GraphRefTransactionMarker
 
-  normalizeTransactionMarker marker map' = M.map (normalizeTransactionMarker marker) map'
+  normalizeTransactionMarker marker = M.map (normalizeTransactionMarker marker)
 
 instance NormalizableTransactionMarker (AtomExprBase AttributeNames ()) where
   type Args (AtomExprBase AttributeNames ()) =
@@ -1085,8 +1083,8 @@ instance NormalizableTransactionMarker (InclusionDependencyBase (AttributeNamesE
     InclusionDependencyBase (AttributeNamesExprBase GraphRefTransactionMarker) ()   
                                                                                 
   normalizeTransactionMarker marker (InclusionDependency a b) =                 
-    InclusionDependency (fmap (const ()) (normalizeTransactionMarker marker a))
-                        (fmap (const ()) (normalizeTransactionMarker marker b))
+    InclusionDependency (void (normalizeTransactionMarker marker a))
+                        (void (normalizeTransactionMarker marker b))
 
 {-
 instance NormalizableTransactionMarker (InclusionDependencyBase (AttributeNamesExprBase a)) where
@@ -1370,11 +1368,11 @@ normalizeAttributeNames' ::
   (NormalizableAttributeNames x
   )
   => x -> AttributeNamesM x (AttributeNamesResult x)
-normalizeAttributeNames' expr = normalizeAttributeNames expr
+normalizeAttributeNames' = normalizeAttributeNames
 
 normalizeTransactionMarker' ::
   (NormalizableTransactionMarker x,
    Args x ~ GraphRefTransactionMarker) =>
   x -> Ret x
-normalizeTransactionMarker' expr =
-  normalizeTransactionMarker UncommittedContextMarker expr
+normalizeTransactionMarker' =
+  normalizeTransactionMarker UncommittedContextMarker

@@ -68,6 +68,8 @@ import Test.QuickCheck
 import Data.Functor (void)
 import qualified Data.Functor.Foldable as Fold
 import Control.Applicative
+import Data.Functor ((<&>))
+
 #ifdef PM36_HASKELL_SCRIPTING
 import ProjectM36.Module
 import System.IO.Temp
@@ -167,7 +169,7 @@ evalDatabaseContextEvalMonad ctx env (DatabaseContextEvalMonad m) = do
 
 runDatabaseContextEvalMonad :: DatabaseContext -> DatabaseContextEvalEnv -> DatabaseContextEvalMonad () -> Either RelationalError DatabaseContextEvalState
 runDatabaseContextEvalMonad ctx env m =
-  evalDatabaseContextEvalMonad ctx env m >>= pure . snd
+  evalDatabaseContextEvalMonad ctx env m <&> snd
 
 dbcTransId :: DatabaseContextEvalMonad TransactionId
 dbcTransId = dce_transId <$> RWS.ask
@@ -915,7 +917,7 @@ evalGraphRefAtomExpr tupIn (FunctionAtomExpr funcName' arguments tid) = do
     else do
       let zippedArgs = zip (safeInit (funcType func)) argTypes
       mapM_ (\(expType, actType) -> 
-                either throwError pure $ (atomTypeVerify expType actType)) zippedArgs
+                either throwError pure $ atomTypeVerify expType actType) zippedArgs
       evaldArgs <- mapM (evalGraphRefAtomExpr tupIn) arguments
       case evalAtomFunction func evaldArgs of
         Left err -> throwError (AtomFunctionUserError err)
@@ -995,7 +997,7 @@ typeForGraphRefAtomExpr attrs (FunctionAtomExpr funcName' atomArgs transId) = do
                     handler (AtomTypeMismatchError expSubType actSubType) = do
                       throwError (AtomFunctionTypeError funcName' argCount expSubType actSubType)
                     handler err = throwError err
-                (either throwError pure $ atomTypeVerify fArg arg) `catchError` handler
+                either throwError pure (atomTypeVerify fArg arg) `catchError` handler
             ) (zip3 funcArgTypes argTypes [1..])
           let eTvMap = resolveTypeVariables funcArgTypes argTypes
           case eTvMap of
@@ -1360,7 +1362,7 @@ typeForGraphRefRelationalExpr' _th expr@(With withs _) = do
           Left err -> throwError err
           Right rvs ->
             case M.lookup macroName rvs of
-              Just _ -> either throwError pure $ Left (RelVarAlreadyDefinedError macroName) --this error does not include the transaction marker, but should be good enough to identify the cause
+              Just _ -> throwError (RelVarAlreadyDefinedError macroName) --this error does not include the transaction marker, but should be good enough to identify the cause
               Nothing -> pure ()
   mapM_ (checkMacroName . fst) withs
   typeForGraphRefRelationalExpr expr'
@@ -1470,7 +1472,7 @@ mkEmptyRelVars = M.map mkEmptyRelVar
 
 
 dbErr :: RelationalError -> DatabaseContextEvalMonad ()
-dbErr err = throwError err
+dbErr = throwError
       
 -- | Return a Relation describing the relation variables.
 relationVariablesAsRelation :: DatabaseContext -> TransactionGraph -> Either RelationalError Relation
@@ -1546,12 +1548,12 @@ instance ResolveGraphRefTransactionMarker GraphRefRelationalExpr where
           Nothing -> pure orig
           Just resolvedRv -> resolve resolvedRv
   resolve orig@RelationVariable{} = pure orig
-  resolve (Project attrNames relExpr) = Project <$> pure attrNames <*> resolve relExpr
+  resolve (Project attrNames relExpr) = Project attrNames <$> resolve relExpr
   resolve (Union exprA exprB) = Union <$> resolve exprA <*> resolve exprB
   resolve (Join exprA exprB) = Join <$> resolve exprA <*> resolve exprB
   resolve (Rename attrs expr) = Rename attrs <$> resolve expr
   resolve (Difference exprA exprB) = Difference <$> resolve exprA <*> resolve exprB
-  resolve (Group namesA nameB expr) = Group <$> pure namesA <*> pure nameB <*> resolve expr
+  resolve (Group namesA nameB expr) = Group namesA nameB <$> resolve expr
   resolve (Ungroup nameA expr) = Ungroup nameA <$> resolve expr
   resolve (Restrict restrictExpr relExpr) = Restrict <$> resolve restrictExpr <*> resolve relExpr
   resolve (Equals exprA exprB) = Equals <$> resolve exprA <*> resolve exprB

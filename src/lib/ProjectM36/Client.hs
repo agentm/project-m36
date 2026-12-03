@@ -223,8 +223,6 @@ import qualified Network.Socket as Socket
 import qualified Data.HashSet as HS
 import System.Random (StdGen)
 
-import Debug.Trace
-
 type Hostname = String
 type Port = Word16
 
@@ -720,7 +718,7 @@ executeDatabaseContextExpr sessionId (InProcessConnection conf) expr = do
             Left err -> pure (Left err)
             Right expr'' -> do
               let normExpr =
-                    fst <$> (RE.evalDatabaseContextEvalMonad dbctx normDBCEnv $ do
+                    fst <$> RE.evalDatabaseContextEvalMonad dbctx normDBCEnv (do
                       normExpr' <- normalizeAttributeNames' expr''
                       applyACLDatabaseContextExpr roleIds normExpr'
                       normalizeDBCExpr expr'')

@@ -1,4 +1,4 @@
-{-# LANGUAGE DeriveGeneric, DerivingStrategies, DerivingVia #-}
+{-# LANGUAGE DeriveGeneric, DerivingVia #-}
 module ProjectM36.TransactionGraph.Types where
 import ProjectM36.Base
 import ProjectM36.Serialise.Base ()

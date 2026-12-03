@@ -1,5 +1,5 @@
 -- an in-memory cache for relational expression results keyed off of the expressions
-{-# LANGUAGE DeriveAnyClass, DeriveGeneric, ScopedTypeVariables, DataKinds #-}
+{-# LANGUAGE DeriveGeneric, ScopedTypeVariables, DataKinds #-}
 module ProjectM36.Cache.RelationalExprCache where
 import ProjectM36.Base
 import qualified ProjectM36.RelExprSize as RE

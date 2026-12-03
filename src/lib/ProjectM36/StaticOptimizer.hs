@@ -552,7 +552,7 @@ applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
       case matchesProjectionAttributes of
         Nothing ->  -- this optimization does not apply
           pure projExpr
-        Just ((joinedExpr, joinedType), (unjoinedExpr, _)) -> do
+        Just ((joinedExpr, _joinedType), (unjoinedExpr, _)) -> do
         --lookup transaction
         --scan inclusion dependencies for a foreign key relationship
          incDeps <- lift (except (resolveDBC' graph commonContext inclusionDependencies))
@@ -560,7 +560,7 @@ applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
             --search for matching fk constraint
              isFkConstraint :: Bool -> (IncDepName, InclusionDependencyBase (AttributeNamesExprBase ()) ()) -> Either RelationalError Bool
              isFkConstraint True _ = pure True
-             isFkConstraint acc (idepName, InclusionDependency projSub@(Project subAttrNames subrv) (Project _ superrv)) = do
+             isFkConstraint acc (_idepName, InclusionDependency projSub@(Project _subAttrNames subrv) (Project _ superrv)) = do
                let normRelExpr = normalize' commonContext graph
                normSubAttrNameSet <- case runGraphRefRelationalExprM gfEnv (normalizeAttributeNames' projSub) of
                  Left err -> Left err
@@ -572,7 +572,7 @@ applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
                pure (acc || (joinedExpr == normSubrv &&  -- true
                                  unjoinedExpr == normSuperrv && --true
                                  -- the fk attribute is one of the projection attributes
-                                 A.attributeNamesContained normSubAttrNameSet ((attrNames projType))
+                                 A.attributeNamesContained normSubAttrNameSet (attrNames projType)
                                 ))
              isFkConstraint acc _ = pure acc
          case fkConstraint of

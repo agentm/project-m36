@@ -1,5 +1,6 @@
 
 -- | A background thread which receives suggestions from the optimizer as queries are run. The experimenter may add suggested representations to the relational expression cache and run queries against the cache to determine if the experiment results in query performance improvements.
+{-# LANGUAGE LambdaCase #-}
 module ProjectM36.Optimizer.Experimenter where
 
 import ProjectM36.Cache.RelationalExprCache as RelExprCache (RelExprCache, add)
@@ -64,9 +65,9 @@ experimenterWorker rando graph cache optStats' queue =
 addBTreeExperiment :: RandomGen g => g -> PinnedRelationalExpr -> TransactionGraph -> RelExprCache -> SuggestionReason -> OptimizerStats -> IO g
 addBTreeExperiment rando pinnedExpr graph cache reason optStats' = do
   memStats <- getMemoryStats >>=
-              \ems -> case ems of
-                        Left _err -> error "failed to get memory stats"
-                        Right ms -> pure ms
+              \case
+                Left _err -> error "failed to get memory stats"
+                Right ms -> pure ms
               
   -- read the pinned expr and convert it into a btree
   let gfExpr = toGraphRefRelationalExpr pinnedExpr

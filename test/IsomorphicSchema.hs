@@ -160,7 +160,7 @@ testIsoUnion = TestCase $ do
                         IsoRename "false" "false"]
       lowmotors = isoTestRunRelationalExpr env (Restrict splitPredicate (RelationVariable "motor" ()))
       highmotors = isoTestRunRelationalExpr env (Restrict (NotPredicate splitPredicate) (RelationVariable "motor" ()))
-      relResult expr = isoTestRunRelationalExpr env expr
+      relResult = isoTestRunRelationalExpr env
   lowpowerExpr <- assertEither (processRelationalExprInSchema (Schema splitIsomorphs) (RelationVariable "lowpower" ()))
   lowpowerRel <- assertEither (relResult lowpowerExpr)
   highpowerExpr <- assertEither (processRelationalExprInSchema (Schema splitIsomorphs) (RelationVariable "highpower" ()))

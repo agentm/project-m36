@@ -1,6 +1,7 @@
 {-# LANGUAGE TypeFamilies, FlexibleInstances #-}
 module ProjectM36.DenormalizeExpr where
 import ProjectM36.Base
+import Data.Bifunctor (second)
 
 -- | Convert a structure reliant on normalized- used by isomorphic schema conversions
 class DenormalizeAttributeNames a where
@@ -89,7 +90,7 @@ instance DenormalizeAttributeNames (ExtendTupleExprBase AttributeNames a) where
 instance DenormalizeAttributeNames (WithNamesAssocsBase AttributeNames a) where
   type AttributeExprRet (WithNamesAssocsBase AttributeNames a) = WithNamesAssocsBase (AttributeNamesExprBase a) a
 
-  denormalizeAttributeNames expr = fmap (\(wexpr, relExpr) -> (wexpr, denormalizeAttributeNames relExpr)) expr
+  denormalizeAttributeNames = fmap (second denormalizeAttributeNames)
 
 instance DenormalizeAttributeNames (AtomExprBase AttributeNames a) where
   type AttributeExprRet (AtomExprBase AttributeNames a) = AtomExprBase (AttributeNamesExprBase a) a

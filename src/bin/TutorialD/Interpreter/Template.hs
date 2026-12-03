@@ -1,7 +1,7 @@
 -- | Implements client-side TutorialD templating for use in Haskell code including parameterized replacement.
 
 -- if I want users to use tutoriald from client libraries then it needs to be bundled in the project-m36 library OR I need to make a separate client library (less appealing)
-{-# LANGUAGE FlexibleInstances, TypeApplications, StandaloneDeriving, DeriveLift, CPP, TemplateHaskell #-}
+{-# LANGUAGE FlexibleInstances, TypeApplications, StandaloneDeriving, DeriveLift, CPP #-}
 module TutorialD.Interpreter.Template where
 import TutorialD.Interpreter.RelationalExpr
 import TutorialD.Interpreter.DatabaseContextExpr
@@ -226,8 +226,8 @@ instance AtomReplacer (ExtendTupleExprBase at a) where
     AttributeExtendTupleExpr attrName (replace needle replacement expr)
 
 instance AtomReplacer (WithNamesAssocsBase at a) where
-  replace needle replacement assocs =
-    fmap (\(name, relExpr) -> (name, replace needle replacement relExpr)) assocs
+  replace needle replacement =
+    fmap (\(name, relExpr) -> (name, replace needle replacement relExpr))
 
 instance AtomReplacer (TupleExprBase at a) where
   replace needle replacement (TupleExpr tupMap) =

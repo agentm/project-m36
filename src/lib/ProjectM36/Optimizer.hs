@@ -1,4 +1,3 @@
-{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 -- | Tracks hotspots in the database usage and suggests database reorganization and caching optimizations. The first half of this optimizer tracks hotspots in the database by analyzing which data is most heavily accessed (read/written). The second half of the module uses this statistical data to suggest how to rearrange the database to better serve the hotspots. This can include planning and\/or running queries to determine if the suggestions are useful.
 module ProjectM36.Optimizer where
 import qualified ProjectM36.StaticOptimizer as StaticOpt
@@ -27,8 +26,6 @@ import Control.DeepSeq
 import Control.Monad
 import Control.Monad.Reader
 import Control.Monad.Except
-
-import Debug.Trace
 
 -- Rationale: heuristics are quickly out-of-date and never hardware-specific enough. When we start using the database, we can rely on obvious trade-offs (such as creating a oft-used btree representation), but we should rely on experiments and projections from those experiments for future optimization decision-making, thus reducing reliance on heuristics, knobs to adjust heuristics, and statistics. This optimizer is largely based on trying different query execution strategies whenever possible. Then, we want to record the results of the experiments as our source of performance truths.
 

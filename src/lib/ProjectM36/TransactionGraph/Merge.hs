@@ -217,7 +217,7 @@ mergeTransactions stamp' newId parentId checkConstraints' mergeStrategy mergeHea
         [] -> throwError (TransactionIsNotAHeadError parentId)
         _ -> do
           (uTrans, newGraph') <- runE $ addTransactionToGraph (targetHead mergeHeadNames) mergedTrans graph
-          let normalizerF ctx graph' relExpr = normalize (Just ctx) graph' relExpr
+          let normalizerF ctx = normalize (Just ctx)
               dbctx = concreteDatabaseContext (_uncommittedTransaction mergedTrans)
           case checkConstraints' normalizerF dbctx newId graph of
             Left err -> throwError err

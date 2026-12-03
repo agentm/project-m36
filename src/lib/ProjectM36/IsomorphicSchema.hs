@@ -331,7 +331,7 @@ relationVariablesAsRelationInSchema :: DatabaseContext -> Schema -> TransactionG
 relationVariablesAsRelationInSchema ctx (Schema []) graph = relationVariablesAsRelation ctx graph -- no schema morphism
 relationVariablesAsRelationInSchema concreteDbContext schema graph = do
   let normalizer :: RelationalExpr -> Either RelationalError NormalizedRelationalExpr
-      normalizer expr = normalize (Just concreteDbContext) graph expr
+      normalizer = normalize (Just concreteDbContext) graph
   rvDefsInConcreteSchema <- relationVariablesInSchema normalizer schema
   let gfEnv = freshGraphRefRelationalExprEnv (Just concreteDbContext) graph
   typAssocs <- forM (M.toList rvDefsInConcreteSchema) $ \(rv, gfExpr) -> do

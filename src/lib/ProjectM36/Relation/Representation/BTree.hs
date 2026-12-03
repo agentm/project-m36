@@ -34,10 +34,11 @@ construct rel | suitable (attributes rel) = Nothing
                           IntAtom i -> pure $ acc `UV.snoc` i
                           _ -> Nothing
                   vals <- foldM folder UV.empty (asList (tupleSet rel))
-                  sortedVals <- pure $ runST $ do
-                    mv <- UV.thaw vals
-                    VAlg.sort mv
-                    UV.freeze mv
+                  let sortedVals =
+                        runST $ do
+                          mv <- UV.thaw vals
+                          VAlg.sort mv
+                          UV.freeze mv                        
                   case BT.build sortedVals of
                     Left _err -> Nothing
                     Right bt -> pure bt
@@ -47,4 +48,4 @@ instance Size (BT.BTree l Int) where
 
 -- optimization opportunity to get rid of intermediate structure by streaming directly from folding BTree.
 toTupleStream :: (Monad m, LineWidth l) => Attributes -> BTree l Int -> S.Stream m RelationTuple
-toTupleStream attrs bt = S.toStream $ S.fromFoldable (map (\v -> mkRelationTuple attrs (V.singleton (IntAtom v))) (BT.elems bt))
+toTupleStream attrs bt = S.toStream $ S.fromFoldable (map (mkRelationTuple attrs . V.singleton . IntAtom) (BT.elems bt))
