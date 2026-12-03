@@ -31,8 +31,6 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Functor.Foldable as Fold
 
-import Debug.Trace
-
 -- the static optimizer performs optimizations which need not take any specific-relation statistics into account
 
 data GraphRefSOptRelationalExprEnv =
@@ -543,8 +541,6 @@ applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
       projType <- typeForExpr projExpr
       typeA <- typeForExpr exprA
       typeB <- typeForExpr exprB
-      traceShowM ("join projtype A", attrNames projType, attrNames typeA)
-      traceShowM ("join projtype B", attrNames projType, attrNames typeB)
       let matchesProjectionAttributes 
             | attrNames projType `S.isSubsetOf` attrNames typeA =
                 Just ((exprA, typeA), (exprB, typeB))
@@ -572,23 +568,13 @@ applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
                  Right _ -> Left (AttributeTypesMismatchError (attributes projType))
                normSubrv <- normRelExpr subrv
                normSuperrv <- normRelExpr superrv
-               traceShowM (idepName, "isFKConstraint normSubAttrNameSet", normSubAttrNameSet, 
-                           "joinedType", attrNames joinedType,
-                           "joinedExpr", joinedExpr,
-                           "normSubrv", normSubrv,
-                           "unjoinedExpr", unjoinedExpr,
-                           "normSuperrv", normSuperrv )
---               traceShowM ("isFKConstraintATTRS2", joinedType)               
---               traceShowM ("isFKConstraint joinedExpr", joinedExpr, normSubrv)
---               traceShowM ("isFKConstraint normSuperrv", unjoinedExpr, normSuperrv)
                
                pure (acc || (joinedExpr == normSubrv &&  -- true
                                  unjoinedExpr == normSuperrv && --true
                                  -- the fk attribute is one of the projection attributes
-                                 A.attributeNamesContained normSubAttrNameSet (A.attributeNameSet (attributes joinedType))
+                                 A.attributeNamesContained normSubAttrNameSet ((attrNames projType))
                                 ))
              isFkConstraint acc _ = pure acc
-         traceShowM ("fkConstraint", fkConstraint)
          case fkConstraint of
            Right True -> --join elimination optimization applies
              optimizeGraphRefRelationalExpr (Project projAttrs joinedExpr)
