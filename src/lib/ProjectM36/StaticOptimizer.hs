@@ -528,21 +528,23 @@ isStaticAtomExpr RelationAtomExpr{} = False
 
 --if the projection of a join only uses the attributes from one of the expressions and there is a foreign key relationship between the expressions, we know that the join is inconsequential and can be removed
 applyStaticJoinElimination :: AttrNames.GraphRefRelationalExpr -> GraphRefSOptRelationalExprM AttrNames.GraphRefRelationalExpr
-applyStaticJoinElimination expr@(Project attrNameSet (Join exprA exprB)) = do
+applyStaticJoinElimination projExpr@(Project projAttrs (Join exprA exprB)) = do
   graph <- askGraph
   case inSameTransaction exprA exprB of
     -- the sub exprs are in different transactions or none at all, so we cannot extract inclusion dependencies across transaction boundaries
-    Nothing -> pure expr
+    Nothing -> pure projExpr
     Just marker -> do
       commonContext <- case marker of
                          UncommittedContextMarker -> askContext
                          TransactionMarker tid -> concreteDatabaseContext <$> lift (except (transactionForId tid graph))
       let typeForExpr e = lift $ except $ runGraphRefRelationalExprM gfEnv (typeForGraphRefRelationalExpr e)
           gfEnv = freshGraphRefRelationalExprEnv (Just commonContext) graph
-        
-      projType <- typeForExpr expr
+          attrNames = A.attributeNameSet . attributes        
+      projType <- typeForExpr projExpr
       typeA <- typeForExpr exprA
       typeB <- typeForExpr exprB
+      traceShowM ("join projtype A", attrNames projType, attrNames typeA)
+      traceShowM ("join projtype B", attrNames projType, attrNames typeB)
       let matchesProjectionAttributes 
             | attrNames projType `S.isSubsetOf` attrNames typeA =
                 Just ((exprA, typeA), (exprB, typeB))
@@ -550,37 +552,48 @@ applyStaticJoinElimination expr@(Project attrNameSet (Join exprA exprB)) = do
                 Just ((exprB, typeB), (exprA, typeA))
             | otherwise =
                 Nothing
-          attrNames = A.attributeNameSet . attributes
+
       case matchesProjectionAttributes of
         Nothing ->  -- this optimization does not apply
-          pure expr
+          pure projExpr
         Just ((joinedExpr, joinedType), (unjoinedExpr, _)) -> do
         --lookup transaction
         --scan inclusion dependencies for a foreign key relationship
          incDeps <- lift (except (resolveDBC' graph commonContext inclusionDependencies))
-         let fkConstraint = foldM isFkConstraint False incDeps
+         let fkConstraint = foldM isFkConstraint False (M.toList incDeps)
             --search for matching fk constraint
-             isFkConstraint :: Bool -> InclusionDependencyBase (AttributeNamesExprBase ()) () -> Either RelationalError Bool
-             isFkConstraint acc (InclusionDependency (Project _subAttrNameSet subrv) (Project _ superrv)) = do
+             isFkConstraint :: Bool -> (IncDepName, InclusionDependencyBase (AttributeNamesExprBase ()) ()) -> Either RelationalError Bool
+             isFkConstraint True _ = pure True
+             isFkConstraint acc (idepName, InclusionDependency projSub@(Project subAttrNames subrv) (Project _ superrv)) = do
                let normRelExpr = normalize' commonContext graph
-               normSubAttrNameSet <- case runGraphRefRelationalExprM gfEnv (normalizeAttributeNames' expr) of
+               normSubAttrNameSet <- case runGraphRefRelationalExprM gfEnv (normalizeAttributeNames' projSub) of
                  Left err -> Left err
                  Right (Project normSubAttrNameSet _) -> pure normSubAttrNameSet
                  Right _ -> Left (AttributeTypesMismatchError (attributes projType))
                normSubrv <- normRelExpr subrv
                normSuperrv <- normRelExpr superrv
-               pure (acc || (joinedExpr == normSubrv &&
-                                 unjoinedExpr ==
-                                 normSuperrv && 
+               traceShowM (idepName, "isFKConstraint normSubAttrNameSet", normSubAttrNameSet, 
+                           "joinedType", attrNames joinedType,
+                           "joinedExpr", joinedExpr,
+                           "normSubrv", normSubrv,
+                           "unjoinedExpr", unjoinedExpr,
+                           "normSuperrv", normSuperrv )
+--               traceShowM ("isFKConstraintATTRS2", joinedType)               
+--               traceShowM ("isFKConstraint joinedExpr", joinedExpr, normSubrv)
+--               traceShowM ("isFKConstraint normSuperrv", unjoinedExpr, normSuperrv)
+               
+               pure (acc || (joinedExpr == normSubrv &&  -- true
+                                 unjoinedExpr == normSuperrv && --true
                                  -- the fk attribute is one of the projection attributes
                                  A.attributeNamesContained normSubAttrNameSet (A.attributeNameSet (attributes joinedType))
                                 ))
              isFkConstraint acc _ = pure acc
+         traceShowM ("fkConstraint", fkConstraint)
          case fkConstraint of
            Right True -> --join elimination optimization applies
-             optimizeGraphRefRelationalExpr (Project attrNameSet joinedExpr)
+             optimizeGraphRefRelationalExpr (Project projAttrs joinedExpr)
            Right False -> --join elimination optimization does not apply
-             pure expr
+             pure projExpr
            Left err -> throwError err
           
 applyStaticJoinElimination expr = pure expr

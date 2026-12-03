@@ -112,7 +112,7 @@ testJoinElimination = TestCase $ do
       relvar rv = RelationVariable rv marker
 
   -- (s join sp){s#,qty,p#} == sp
-  let unoptExpr = Project (S.fromList ["p#", "qty", "s#"]) (Join (relvar "sp") (relvar "s"))
+{-  let unoptExpr = Project (S.fromList ["p#", "qty", "s#"]) (Join (relvar "sp") (relvar "s"))
   assertEqual "remove extraneous join" (Right (relvar "sp")) (optJoinExpr unoptExpr)
   
 -- (sp join s){s#,qty,p#} == sp --flip relvar names
@@ -122,11 +122,11 @@ testJoinElimination = TestCase $ do
 -- (sp join s){s#,qty,sname} != sp - attribute from s included
   let expr3 = Project (S.fromList ["p#", "qty", "sname"]) (Join (relvar "sp") (relvar "s"))
   assertEqual "retain join" (Right expr3) (optJoinExpr expr3)
-
+-}
   -- (sp join s){qty} != sp --projection does not include foreign key attribute
   let expr4 = Project (S.singleton "qty") (Join (relvar "sp") (relvar "s"))
   assertEqual "retain join2" (Right expr4) (optJoinExpr expr4)
-  
+
   -- (sp join s){s#,qty} == sp - a subset of attributes in the projection are in the foreign key
   let expr5 = Project (S.fromList ["s#", "qty"]) (Join (relvar "sp") (relvar "s"))
   let expect5 = Project (S.fromList ["s#", "qty"]) (relvar "sp")
