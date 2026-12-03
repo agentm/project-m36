@@ -3,6 +3,7 @@
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 module ProjectM36.Server.RemoteCallTypes.Json where
 import ProjectM36.AtomFunctionError
+import ProjectM36.AttributeNamesExprBase
 import ProjectM36.Base
 import ProjectM36.DataFrame
 import ProjectM36.IsomorphicSchema.Types
@@ -50,6 +51,9 @@ instance FromJSON ExecuteRelationalExpr
 instance ToJSON Relation
 instance FromJSON Relation
 
+instance ToJSON (AttributeNamesExprBase ())
+instance FromJSON (AttributeNamesExprBase ())
+
 instance ToJSON Attribute where
   toJSON (Attribute attrName aType) = object [ "name" .= attrName
                                              , "type" .= toJSON aType ]
@@ -58,9 +62,6 @@ instance FromJSON Attribute where
 
 instance ToJSON ExtendTupleExpr
 instance FromJSON ExtendTupleExpr
-
-instance ToJSON AttributeNames
-instance FromJSON AttributeNames
 
 instance ToJSON AttributeExpr
 instance FromJSON AttributeExpr
