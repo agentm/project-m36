@@ -133,10 +133,20 @@ module ProjectM36.Client
        DBCFunctionPermission(..),       
        AlterDBCACLExprBase(..),
        RelVarPermission(..),
-       RoleName
+       RoleName,
+       RelVarName,
+       AttrNamesExprBase.RelationalExpr,
+       AttrNamesExprBase.AtomExpr,
+       AttrNamesExprBase.TupleExpr,
+       AttrNamesExprBase.WithNamesAssocs,
+       AttrNamesExprBase.InclusionDependency,
+       AttrNamesExprBase.DatabaseContextExpr,
+       AttrNamesExprBase.TupleExprs,
+       AttrNamesExprBase.RestrictionPredicateExpr,
+       AttrNamesExprBase.ExtendTupleExpr
        ) where
 import ProjectM36.Base
-import ProjectM36.AttributeNamesExprBase
+import ProjectM36.AttributeNamesExprBase as AttrNamesExprBase
 import qualified ProjectM36.AttributeNamesBase as AttrNamesBase
 import ProjectM36.Serialise.Error ()
 import ProjectM36.Error

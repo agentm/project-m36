@@ -89,7 +89,7 @@ addBTreeExperiment rando pinnedExpr graph cache reason optStats' = do
           Left _err -> pure rando -- TODO: log result error
           Right gfExprResult ->
             case BT.construct gfExprResult of
-              Nothing -> error "bad index creation" -- pure ()
+              Nothing -> error "bad btree creation" -- pure ()
               Just bt -> do
                 bt' <- evaluate (force bt)
                 endTime <- getCurrentTime

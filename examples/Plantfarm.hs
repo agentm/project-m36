@@ -21,7 +21,6 @@ import Data.Either (lefts, rights)
 import Data.Functor (($>))
 import Data.Text as T (Text,pack)
 import GHC.Generics (Generic)
-import qualified ProjectM36.Base as Base
 import ProjectM36.DatabaseContext.Basic
 import ProjectM36.Client
        ( AtomExprBase(NakedAtomExpr)
@@ -46,6 +45,9 @@ import ProjectM36.Client
        , executeDatabaseContextExpr
        , executeRelationalExpr
        , withTransaction
+       , RestrictionPredicateExpr
+       , RelationalExpr
+       , RelVarName
        )
 import qualified ProjectM36.Relation as Relation
 import ProjectM36.Tupleable
@@ -302,7 +304,7 @@ getAllPlants :: DBConnection -> IO [Either Err Plant]
 getAllPlants db = get db (RelationVariable "plants" ())
 
 -- |    Getting all the plants that satisfy the restrictions
-getAllPlantsWith :: DBConnection -> Base.RestrictionPredicateExpr -> IO [Either Err Plant]
+getAllPlantsWith :: DBConnection -> RestrictionPredicateExpr -> IO [Either Err Plant]
 getAllPlantsWith db ex = get db (Restrict ex (RelationVariable "plants" ()))
 
 
@@ -378,7 +380,7 @@ dbConnection = do
 
 
 -- |    A polymorphic function to insert data (a traversable of data) into the DB
-insert :: (Tupleable a, Traversable t) => DBConnection -> t a -> Base.RelVarName -> IO (Either Err ())
+insert :: (Tupleable a, Traversable t) => DBConnection -> t a -> RelVarName -> IO (Either Err ())
 insert db rlv rlvName = executeWithTransaction db $ toInsertExpr rlv rlvName
 
 -- |    A polymorphic function to update data in the DB.
@@ -392,11 +394,11 @@ insert db rlv rlvName = executeWithTransaction db $ toInsertExpr rlv rlvName
 --
 --      With that you can via 'toUpdateExpr' create a 'DatabaseContextExpr' to be executed. \\
 --      For inserting its very similarly done with 'toInsertExpr'.
-update :: (Tupleable a) => DBConnection -> a -> [AttributeName]-> Base.RelVarName -> IO (Either Err ())
+update :: (Tupleable a) => DBConnection -> a -> [AttributeName]-> RelVarName -> IO (Either Err ())
 update db rlv attr rlvName = executeWithTransaction db $ toUpdateExpr rlvName attr rlv
 
 -- |    A polymorphic function to delete data in the DB
-delete :: (Tupleable a) => DBConnection -> a -> [AttributeName]-> Base.RelVarName -> IO (Either Err ())
+delete :: (Tupleable a) => DBConnection -> a -> [AttributeName]-> RelVarName -> IO (Either Err ())
 delete db rlv attr rlvName = executeWithTransaction db $ toDeleteExpr rlvName attr rlv
 
 -- |    A convenience function to make executing DBContextExpr with committing simpler. \\
@@ -410,7 +412,7 @@ executeWithTransaction (DB sid conn) expr = do
       Right v -> handleIOError $ withTransaction sid conn (executeDatabaseContextExpr sid conn v) (commit sid conn)
 
 -- |    A polymorphic function to get data (a list of data and possibly errors) from the DB
-get :: Tupleable b => DBConnection -> Base.RelationalExpr -> IO [Either Err b]
+get :: Tupleable b => DBConnection -> RelationalExpr -> IO [Either Err b]
 get (DB sessionId conn) q = do
   eRel <-  executeRelationalExpr sessionId conn q
   e <- handleError eRel
