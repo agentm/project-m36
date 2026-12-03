@@ -1,5 +1,5 @@
 -- | Variants of Base where the AttributeNames are unresolved for user-convenience.
-{-# LANGUAGE TypeSynonymInstances, FlexibleInstances #-}
+{-# LANGUAGE FlexibleInstances #-}
 module ProjectM36.AttributeNamesExprBase where
 import qualified ProjectM36.Base as B
 import ProjectM36.AccessControlList

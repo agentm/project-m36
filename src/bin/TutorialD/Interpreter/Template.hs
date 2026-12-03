@@ -21,6 +21,7 @@ import ProjectM36.AccessControlList
 import Instances.TH.Lift ()
 import qualified Data.Vector as V
 import qualified Data.Map as M
+import Data.Bifunctor (second)
 -- older time modules do not include Lift instance
 #if !MIN_VERSION_time(1,14,0)
 import Data.Time.Calendar (Day, fromGregorian, toGregorian, toModifiedJulianDay)
@@ -227,11 +228,11 @@ instance AtomReplacer (ExtendTupleExprBase at a) where
 
 instance AtomReplacer (WithNamesAssocsBase at a) where
   replace needle replacement =
-    fmap (\(name, relExpr) -> (name, replace needle replacement relExpr))
+    fmap (second (replace needle replacement))
 
 instance AtomReplacer (TupleExprBase at a) where
   replace needle replacement (TupleExpr tupMap) =
-    TupleExpr (M.map (\atomExpr -> replace needle replacement atomExpr) tupMap)
+    TupleExpr (M.map (replace needle replacement) tupMap)
 
 instance AtomReplacer (DatabaseContextExprBase at a r) where
   replace needle replacement expr =
@@ -271,16 +272,16 @@ instance AtomReplacer InclusionDependency where
     InclusionDependency (replace needle replacement exprA) (replace needle replacement exprB)
 
 replaceTextAtom :: AtomReplacer a => T.Text -> T.Text -> a -> a
-replaceTextAtom needle replacement haystack =
-  replace (TextAtom needle) (TextAtom replacement) haystack
+replaceTextAtom needle replacement =
+  replace (TextAtom needle) (TextAtom replacement) 
     
 replaceIntegerAtom :: AtomReplacer a => Integer -> Integer -> a -> a
-replaceIntegerAtom needle replacement haystack =
-  replace (IntegerAtom needle) (IntegerAtom replacement) haystack
+replaceIntegerAtom needle replacement =
+  replace (IntegerAtom needle) (IntegerAtom replacement)
 
 replaceAtoms :: AtomReplacer a => [(Atom, Atom)] -> a -> a
 replaceAtoms assocs haystack =
   foldr folder haystack assocs
   where
-    folder (needle, replacement) acc =
-      replace needle replacement acc
+    folder (needle, replacement) =
+      replace needle replacement
