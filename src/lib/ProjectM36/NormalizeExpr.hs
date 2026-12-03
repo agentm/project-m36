@@ -1247,7 +1247,7 @@ instance NormalizableTransactionMarker TransGraphAtomExpr where
   type Ret TransGraphAtomExpr =
     Either RelationalError (AtomExprBase (AttributeNamesExprBase GraphRefTransactionMarker) GraphRefTransactionMarker)
 
-  normalizeTransactionMarker m@(graph, marker) expr =
+  normalizeTransactionMarker m@(graph, _marker) expr =
     case expr of
       AttributeAtomExpr aname ->
         pure (AttributeAtomExpr aname)

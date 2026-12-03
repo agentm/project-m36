@@ -134,13 +134,9 @@ module ProjectM36.Client
        AlterDBCACLExprBase(..),
        RelVarPermission(..),
        RoleName,
-       RelVarName,
-       AttrNamesExprBase.RelationalExpr,
        AttrNamesExprBase.AtomExpr,
        AttrNamesExprBase.TupleExpr,
        AttrNamesExprBase.WithNamesAssocs,
-       AttrNamesExprBase.InclusionDependency,
-       AttrNamesExprBase.DatabaseContextExpr,
        AttrNamesExprBase.TupleExprs,
        AttrNamesExprBase.RestrictionPredicateExpr,
        AttrNamesExprBase.ExtendTupleExpr

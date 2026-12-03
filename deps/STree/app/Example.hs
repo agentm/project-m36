@@ -8,7 +8,7 @@ import qualified Data.Vector.Unboxed as U
 
 import Data.STree
 import Data.STree.BTree (exceedingLeaves, layout)
-import qualified Data.STree.BPlus as BP
+import qualified Data.STree.BPlusTree as BP
 import Data.STree.Dot (DotStyle (..), dotStyle, toDot, toDotBPlus, toDotStyled)
 
 main :: IO ()

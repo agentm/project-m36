@@ -97,8 +97,6 @@ import Unsafe.Coerce
 import Control.Monad (forM)
 #endif
 
-import Debug.Trace
-
 data DatabaseContextExprDetails = CountUpdatedTuples
 
 databaseContextExprDetailsFunc :: DatabaseContextExprDetails -> ResultAccumFunc
