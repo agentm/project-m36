@@ -40,3 +40,6 @@ tupleSetUnion targetAttrs tupSet1 tupSet2 = RelationTupleSet $ HS.toList . HS.fr
 
 null :: RelationTupleSet -> Bool
 null (RelationTupleSet tups) = Prelude.null tups
+
+cardinality :: RelationTupleSet -> Int
+cardinality tupSet = length (asList tupSet)

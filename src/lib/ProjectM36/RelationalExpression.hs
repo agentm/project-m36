@@ -864,8 +864,6 @@ tupleExprCheckNewAttrName attrName attrs = if isRight (A.attributeForName attrNa
                                            Left (AttributeNameInUseError attrName)
                                          else
                                            Right attrs
-                                           
-type ExtendTupleProcessor = (Attributes, RelationTuple -> ContextTuples -> Either RelationalError RelationTuple)
 
 -- | Pass in existing attributes of the relational expression and the extend expr, return the new attributes and the function which will add the attribute to each tuples
 extendGraphRefTupleExpressionProcessor :: Attributes -> GraphRefExtendTupleExpr -> GraphRefRelationalExprM ExtendTupleProcessor

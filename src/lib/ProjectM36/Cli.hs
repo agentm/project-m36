@@ -32,7 +32,7 @@ type CheckFS = Bool
 type DirectExecute = String
 type ParserError = ParseErrorBundle T.Text Void
 
-data InterpreterConfig = LocalInterpreterConfig PersistenceStrategy HeadName (Maybe DirectExecute) [GhcPkgPath] CheckFS RoleName |
+data InterpreterConfig = LocalInterpreterConfig PersistenceStrategy HeadName (Maybe DirectExecute) [GhcPkgPath] CheckFS RoleName (Maybe C.LLMConfig) |
                          RemoteInterpreterConfig RemoteServerAddress ClientConnectionConfig C.DatabaseName HeadName (Maybe TutorialDExec) CheckFS RoleName
 
 outputNotificationCallback :: C.NotificationCallback
@@ -67,7 +67,7 @@ reprLoop config historyFilePath reprLoopEvaluator promptText sessionId conn = do
       reprLoop config historyFilePath reprLoopEvaluator promptText sessionId conn
 
 parseArgs :: Parser InterpreterConfig
-parseArgs = LocalInterpreterConfig <$> parsePersistenceStrategy <*> parseHeadName <*> parseDirectExecute <*> many parseGhcPkgPath <*> parseCheckFS <*> parseRoleName <|>
+parseArgs = LocalInterpreterConfig <$> parsePersistenceStrategy <*> parseHeadName <*> parseDirectExecute <*> many parseGhcPkgPath <*> parseCheckFS <*> parseRoleName <*> optional parseLLMConfig <|>
             RemoteInterpreterConfig <$> parseServerAddress <*> parseClientConnectionConfig <*> parseDatabaseName <*> parseHeadName <*> parseDirectExecute <*> parseCheckFS <*> parseRoleName
 
 parseClientConnectionConfig :: Parser ClientConnectionConfig
@@ -153,23 +153,23 @@ opts :: ParserInfo InterpreterConfig
 opts = info (parseArgs <**> helpOption) idm
 
 connectionInfoForConfig :: InterpreterConfig -> ResolvedDatabaseContext -> StdGen -> C.ConnectionInfo
-connectionInfoForConfig (LocalInterpreterConfig pStrategy _ _ ghcPkgPaths _ roleName) defaultDBContext rando = C.InProcessConnectionInfo pStrategy outputNotificationCallback ghcPkgPaths defaultDBContext rando roleName
+connectionInfoForConfig (LocalInterpreterConfig pStrategy _ _ ghcPkgPaths _ roleName llmConfig) defaultDBContext rando = C.InProcessConnectionInfo pStrategy outputNotificationCallback ghcPkgPaths defaultDBContext rando roleName llmConfig
 connectionInfoForConfig (RemoteInterpreterConfig remoteAddress connConfig remoteDBName _ _ _ roleName) _ _ = C.RemoteConnectionInfo remoteDBName remoteAddress connConfig outputNotificationCallback roleName
 
 headNameForConfig :: InterpreterConfig -> HeadName
-headNameForConfig (LocalInterpreterConfig _ headn _ _ _ _) = headn
+headNameForConfig (LocalInterpreterConfig _ headn _ _ _ _ _) = headn
 headNameForConfig (RemoteInterpreterConfig _ _ _ headn _ _ _) = headn
 
 directExecForConfig :: InterpreterConfig -> Maybe String
-directExecForConfig (LocalInterpreterConfig _ _ t _ _ _) = t
+directExecForConfig (LocalInterpreterConfig _ _ t _ _ _ _) = t
 directExecForConfig (RemoteInterpreterConfig _ _ _ _ t _ _) = t
 
 checkFSForConfig :: InterpreterConfig -> Bool
-checkFSForConfig (LocalInterpreterConfig _ _ _ _ c _) = c
+checkFSForConfig (LocalInterpreterConfig _ _ _ _ c _ _) = c
 checkFSForConfig (RemoteInterpreterConfig _ _ _ _ _ c _) = c
 
 persistenceStrategyForConfig :: InterpreterConfig -> Maybe PersistenceStrategy
-persistenceStrategyForConfig (LocalInterpreterConfig strat _ _ _ _ _) = Just strat
+persistenceStrategyForConfig (LocalInterpreterConfig strat _ _ _ _ _ _) = Just strat
 persistenceStrategyForConfig RemoteInterpreterConfig{} = Nothing
                          
 errDie :: String -> IO ()                                                           

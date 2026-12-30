@@ -117,7 +117,12 @@ Library
                   haskeline,
                   psqueues,
                   s-tree,
-                  vector-algorithms
+                  vector-algorithms,
+                  shroom,
+                  shroom-baikai,
+                  openapi3,
+                  lens,
+                  insert-ordered-containers
     if flag(haskell-scripting)
         Build-Depends: ghc >= 9.0
         CPP-Options: -DPM36_HASKELL_SCRIPTING
@@ -174,6 +179,9 @@ Library
                      ProjectM36.RelationalExpression,
                      ProjectM36.Relation.Show.HTML,
                      ProjectM36.Optimizer,
+                     ProjectM36.Optimizer.Types,
+                     ProjectM36.Optimizer.LLM,
+                     ProjectM36.Optimizer.Background,                     
                      ProjectM36.Optimizer.Experimenter,
                      ProjectM36.StaticOptimizer,
                      ProjectM36.CostBasedOptimizer,
@@ -244,6 +252,7 @@ Library
                      ProjectM36.Trace,
                      ProjectM36.Streaming.Tuple,
                      ProjectM36.Streaming.RelationalExpression,
+                     ProjectM36.Streaming.RelationalExpression.Types,
                      ProjectM36.RelationalExpression.Types,
                      ProjectM36.Cache.RelationalExprCache,
                      ProjectM36.Cache.Tuple,
@@ -270,8 +279,9 @@ Library
                      ProjectM36.Interpreter,
                      ProjectM36.Cli,
                      ProjectM36.Relation.Representation,
-                     ProjectM36.Relation.Representation.BTree
-    GHC-Options: -Wall -rdynamic
+                     ProjectM36.Relation.Representation.BTree,
+                     ProjectM36.Base.Json
+    GHC-Options: -Wall -rdynamic -haddock
     if os(windows)
       Build-Depends: Win32 >= 2.12
       Other-Modules: ProjectM36.Win32Handle
@@ -821,7 +831,6 @@ Executable project-m36-websocket-server
     Hs-Source-Dirs: ./src/bin
     Default-Extensions: OverloadedStrings
     Other-Modules: ProjectM36.Client.Json
-        ProjectM36.Server.RemoteCallTypes.Json
         ProjectM36.Server.WebSocket
         TutorialD.Interpreter
         TutorialD.Interpreter.Base

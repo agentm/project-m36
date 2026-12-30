@@ -9,7 +9,8 @@ data ServerConfig = ServerConfig { persistenceStrategy :: PersistenceStrategy,
                                    ghcPkgPaths :: [String], -- used for AtomFunction dynamic compilation
                                    perRequestTimeout :: Int,
                                    testMode :: Bool, -- used exclusively for automated testing of the server, thus not accessible from the command line
-                                   connConfig :: ServerConnectionConfig
+                                   connConfig :: ServerConnectionConfig,
+                                   llmConfig :: Maybe LLMConfig
                                    }
                     deriving (Show)
 
@@ -29,7 +30,8 @@ defaultServerConfig =
                  perRequestTimeout = 0,
                  testMode = False,
                  -- default to strongest security
-                 connConfig = EncryptedConnectionConfig tlsConfig ClientAuthRequired
+                 connConfig = EncryptedConnectionConfig tlsConfig ClientAuthRequired,
+                 llmConfig = Nothing
                }
   where
     tlsConfig =

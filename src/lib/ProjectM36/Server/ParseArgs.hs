@@ -17,7 +17,8 @@ parseArgsWithDefaults defaults = ServerConfig <$>
                                  many parseGhcPkgPath <*>
                                  parseTimeout (perRequestTimeout defaults) <*>
                                  parseTestMode <*>
-                                 parseServerConnectionConfig
+                                 parseServerConnectionConfig <*>
+                                 optional parseLLMConfig
 
 parsePersistenceStrategy :: Parser PersistenceStrategy
 parsePersistenceStrategy = CrashSafePersistence <$> (dbdirOpt <* fsyncOpt) <|>
@@ -148,7 +149,14 @@ parseClientAuth :: Parser ClientAuth
 parseClientAuth = flag ClientAuthRequired AcceptAnonymousClient
                   (long "allow-anonymous-clients" <>
                    help "Disable client certificate requirement to allow anonymous users to connect.")
-                                                                
+
+parseLLMConfig :: Parser LLMConfig
+parseLLMConfig = do
+  LLMConfig
+    <$> strOption (long "llm-url" <> help "OpenAI-compatible Chat URL")
+    <*> strOption (long "llm-model" <> help "LLM model name")
+    <*> pure mempty
+    
 helpOption :: Parser (a -> a)
 helpOption = abortOption helpText $ mconcat
   [ long "help"

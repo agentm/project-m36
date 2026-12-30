@@ -139,7 +139,8 @@ module ProjectM36.Client
        AttrNamesExprBase.WithNamesAssocs,
        AttrNamesExprBase.TupleExprs,
        AttrNamesExprBase.RestrictionPredicateExpr,
-       AttrNamesExprBase.ExtendTupleExpr
+       AttrNamesExprBase.ExtendTupleExpr,
+       LLMConfig(..)
        ) where
 import ProjectM36.Base
 import ProjectM36.AttributeNamesExprBase as AttrNamesExprBase
@@ -200,6 +201,7 @@ import ProjectM36.DisconnectedTransaction (DisconnectedTransaction(..))
 import ProjectM36.DatabaseContextExpr
 import qualified ProjectM36.LoginRoles as LoginRoles
 import qualified ProjectM36.AutoMergeToHead as AutoMerge
+import ProjectM36.Optimizer.Background as BgOptimizer (LLMConfig(..), BackgroundOptimizer, start, stop) 
 
 import Control.Monad (forever, forM, forM_, unless, void, when)
 import Control.Exception.Base
@@ -256,7 +258,7 @@ data RequestTimeoutException = RequestTimeoutException
 instance Exception RequestTimeoutException
 
 -- | Construct a 'ConnectionInfo' to describe how to make the 'Connection'. The database can be run within the current process or running remotely via RPC.
-data ConnectionInfo = InProcessConnectionInfo PersistenceStrategy NotificationCallback [GhcPkgPath] DBC.ResolvedDatabaseContext StdGen RoleName |
+data ConnectionInfo = InProcessConnectionInfo PersistenceStrategy NotificationCallback [GhcPkgPath] DBC.ResolvedDatabaseContext StdGen RoleName (Maybe LLMConfig) |
                       RemoteConnectionInfo DatabaseName RemoteServerAddress CRPC.ClientConnectionConfig NotificationCallback RoleName
                       
 type EvaluatedNotifications = M.Map NotificationName EvaluatedNotification
@@ -346,7 +348,8 @@ resolveRemoteServerAddress (RemoteServerUnixDomainSocketAddress sockPath) = do
 -- | To create a 'Connection' to a remote or local database, create a 'ConnectionInfo' and call 'connectProjectM36'. Requires "login" permission to connect successfully.
 connectProjectM36 :: ConnectionInfo -> IO (Either ConnectionError Connection)
 --create a new in-memory database/transaction graph
-connectProjectM36 (InProcessConnectionInfo strat notificationCallback ghcPkgPaths bootstrapDatabaseContext rando roleName) = do
+connectProjectM36 (InProcessConnectionInfo strat notificationCallback ghcPkgPaths bootstrapDatabaseContext rando roleName mllmConfig) = do
+  --temporarily hard-coded
   freshId <- nextRandom
   tstamp <- getCurrentTime
   let freshGraph = bootstrapTransactionGraph tstamp freshId (DBC.toDatabaseContext bootstrapDatabaseContext)
@@ -360,6 +363,9 @@ connectProjectM36 (InProcessConnectionInfo strat notificationCallback ghcPkgPath
         maxCacheSize <- RelExprCache.defaultUpperBound
         cache <- RelExprCache.empty maxCacheSize
         loginRoles <- LoginRoles.openNoPersistence
+        bgOptimizer <- case mllmConfig of
+                         Just llmConfig -> Just <$> BgOptimizer.start llmConfig
+                         Nothing -> pure Nothing
         LoginRoles.setupDatabaseIfNecessary loginRoles
         let costStats = CostBasedOpt.emptyStats
         let conn = InProcessConnection InProcessConnectionConf {
@@ -374,11 +380,12 @@ connectProjectM36 (InProcessConnectionInfo strat notificationCallback ghcPkgPath
                     ipLoginRoles = loginRoles,
                     ipRoleName = roleName,
                     ipRandomGen = rando,
-                    ipCostStats = costStats
+                    ipCostStats = costStats,
+                    ipBackgroundOptimizer = bgOptimizer
                   }
         pure (Right conn)
-    MinimalPersistence dbdir -> connectPersistentProjectM36 strat NoDiskSync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName
-    CrashSafePersistence dbdir -> connectPersistentProjectM36 strat FsyncDiskSync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName
+    MinimalPersistence dbdir -> connectPersistentProjectM36 strat NoDiskSync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName mllmConfig
+    CrashSafePersistence dbdir -> connectPersistentProjectM36 strat FsyncDiskSync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName mllmConfig
         
 connectProjectM36 (RemoteConnectionInfo dbName remoteAddress connConfig notificationCallback roleName) = do
   (sockSpec, sockAddr) <- resolveRemoteServerAddress remoteAddress
@@ -443,8 +450,9 @@ connectPersistentProjectM36 :: PersistenceStrategy ->
                                [GhcPkgPath] ->
                                StdGen ->
                                RoleName ->
+                               Maybe LLMConfig ->
                                IO (Either ConnectionError Connection)      
-connectPersistentProjectM36 strat sync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName = do
+connectPersistentProjectM36 strat sync dbdir freshGraph notificationCallback ghcPkgPaths rando roleName mllmConfig = do
   err <- setupDatabaseDir sync dbdir freshGraph 
   case err of
     Left err' -> return $ Left (SetupDatabaseDirectoryError err')
@@ -465,6 +473,9 @@ connectPersistentProjectM36 strat sync dbdir freshGraph notificationCallback ghc
               maxCacheSize <- RelExprCache.defaultUpperBound
               cache <- RelExprCache.empty maxCacheSize
               loginRoles <- LoginRoles.open (dbdir </> "loginroles.sqlite3")
+              bgOptimizer <- case mllmConfig of
+                               Just llmConfig -> Just <$> BgOptimizer.start llmConfig
+                               Nothing -> pure Nothing
               let costStats = CostBasedOpt.emptyStats              
               let conn = InProcessConnection InProcessConnectionConf {
                           ipPersistenceStrategy = strat,
@@ -478,7 +489,8 @@ connectPersistentProjectM36 strat sync dbdir freshGraph notificationCallback ghc
                           ipLoginRoles = loginRoles,
                           ipRoleName = roleName,
                           ipRandomGen = rando,
-                          ipCostStats = costStats
+                          ipCostStats = costStats,
+                          ipBackgroundOptimizer = bgOptimizer
                         }
               pure (Right conn)
 
@@ -541,6 +553,9 @@ closeSession sessionId conn@(RemoteConnection _) = remoteCall conn (CloseSession
 close :: Connection -> IO ()
 close (InProcessConnection conf) = do
   cancel (ipCallbackAsync conf)
+  case ipBackgroundOptimizer conf of
+    Nothing -> pure ()
+    Just bgOpt -> BgOptimizer.stop bgOpt
   atomically $ do
     let sessions = ipSessions conf
 #if MIN_VERSION_stm_containers(1,0,0)        
@@ -1685,7 +1700,8 @@ data InProcessConnectionConf = InProcessConnectionConf {
   ipCostStats :: CostBasedOpt.OptimizerStats,
   ipLoginRoles :: LoginRoles.LoginRolesDB, -- ^ roles allowed to connect to the database, access control is otherwise handled by ACLs in the database context
   ipRoleName :: RoleName, -- ^ role name for the user accessing the database
-  ipRandomGen :: StdGen -- ^ random number generator
+  ipRandomGen :: StdGen, -- ^ random number generator
+  ipBackgroundOptimizer :: Maybe BackgroundOptimizer -- ^ an optional background optimizer which rearranges the database to serve queries better
   }
 
 -- clients may connect associate one socket/mvar with the server to register for change callbacks

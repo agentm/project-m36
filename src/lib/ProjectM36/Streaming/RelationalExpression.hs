@@ -1,7 +1,8 @@
-{-# LANGUAGE FlexibleContexts, ScopedTypeVariables, BangPatterns, FlexibleInstances #-}
+{-# LANGUAGE FlexibleContexts, ScopedTypeVariables, BangPatterns, FlexibleInstances, DeriveGeneric #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 module ProjectM36.Streaming.RelationalExpression where
 import ProjectM36.Base
+import ProjectM36.Streaming.RelationalExpression.Types
 import ProjectM36.AttributeNamesBase
 import ProjectM36.Error
 import ProjectM36.RelationalExpression
@@ -12,7 +13,7 @@ import ProjectM36.TransactionGraph
 import ProjectM36.PinnedRelationalExpr
 import ProjectM36.Cache.RelationalExprCache as RECache
 import ProjectM36.DatabaseContext.Types
-import ProjectM36.Relation (RestrictionFilter, ContextTuples, attributes, contextTupleAtomForAttributeName, tupleSet)
+import ProjectM36.Relation (ContextTuples, attributes, contextTupleAtomForAttributeName, tupleSet)
 import ProjectM36.WithNameExpr
 import qualified ProjectM36.Relation.Representation.BTree as BT
 import ProjectM36.Relation.Representation
@@ -32,62 +33,10 @@ import qualified Data.HashSet as HS
 import qualified Data.Set as S
 import Control.DeepSeq (force)
 import qualified Data.Text as T
-import Data.Time.Clock (DiffTime)
---import qualified Data.List.NonEmpty as NE
 import Control.Exception
 import Control.Concurrent.STM
 import qualified Data.UUID as U
 
-newtype CacheMissException = CacheMissException FilePath
-  deriving Show
-
-instance Exception CacheMissException
-
-type RelExprExecPlan = RelExprExecPlanBase () ()
-
-type GraphRefRelExprExecPlan = RelExprExecPlanBase GraphRefTransactionMarker ()
-
-type PostExecutionGraphRefRelExprExecPlan = RelExprExecPlanBase GraphRefTransactionMarker PlanNodeExecutionInfo
-
-newtype PlanNodeExecutionInfo = PlanNodeExecutionInfo { duration :: DiffTime }
-  
---this will become more useful once we have multiple join strategies, etc.
--- a: transaction marker
--- t: collected execution information as the graph is evaluated
--- add read from parquet or CSV file which could be added to the db dir via CoW after validation
-data RelExprExecPlanBase marker execInfo =
-  -- | Read relvar expr from transaction graph to generate tuple stream.
-  -- Instead of locking cache entries during plans so that the entry is not ejected before the plan can run (race condition), the plan can point to a cache entry, but if the entry no longer exists, then the plan must provide an alternative solution.
-
---  ReadExprFromTransGraph RelVarName a |
-  -- | Read tuples from a tuple set cache.
---  StreamTuplesFromCacheFilePlan Attributes FilePath execInfo (RelationalExprBase marker) |
-  -- | Read tuples from memory. -- TODO: do we need this even if we have caching?
---  ReadTuplesFromMemoryPlan Attributes RelationTupleSet execInfo |
-  -- | Alternative plans in case of failure. For example, the first node in the list may be to read from a cache file but the cache has since deleted the entry, so we proceed with an alternative. This is not a node to use for otherwise fatal errors.
---  AlternativePlan (RelExprExecPlanBase a t) (NE.NonEmpty (RelExprExecPlanBase a t)) t |
-  -- | Run all the nodes simultaneously and return the results from the node that returns results first.
-  -- RacePlan (RelExprExecPlanBase a t) (NE.NonEmpty (RelExprExecPlanBase a t)) t |
-                       
-                       RestrictTupleStreamPlan RestrictionFilter (RestrictionPredicateExprBase AttributeNames marker) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) | -- include compiled mode for stream execution and ADT version for planning printer
-                       ProjectTupleStreamPlan Attributes (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       RenameTupleStreamPlan (S.Set (AttributeName, AttributeName)) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       GroupTupleStreamPlan Attributes AttributeName (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       UngroupTupleStreamPlan AttributeName (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       ExtendTupleStreamPlan ExtendTupleProcessor (ExtendTupleExprBase AttributeNames marker) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       RelationValuedAttributeStreamPlan Attribute execInfo (RelationalExprBase AttributeNames marker) | 
-                       
-                       UnionTupleStreamsPlan (RelExprExecPlanBase marker execInfo) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) | -- ^ no uniquification implied with Union, if it's needed, planner needs to add it
-                       NaiveJoinTupleStreamsPlan (RelExprExecPlanBase marker execInfo) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       DifferenceTupleStreamsPlan (RelExprExecPlanBase marker execInfo) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       EqualTupleStreamsPlan (RelExprExecPlanBase marker execInfo) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       NotEqualTupleStreamsPlan (RelExprExecPlanBase marker execInfo) (RelExprExecPlanBase marker execInfo) execInfo (RelationalExprBase AttributeNames marker) |
-                       
-                       MakeStaticRelationPlan Attributes RelationTupleSet execInfo |
-                       -- TODO: ideally, the planner would create a new structure which extracts all necessary context so that we don't need to pass the entire transaction graph to execute MakeRelationFromExprsPlan
-                       MakeRelationFromExprsPlan (Maybe [AttributeExprBase marker]) (TupleExprsBase AttributeNames marker) execInfo |
-                       ExistingRelationPlan Relation execInfo |
-                       UniqueifyTupleStreamPlan (RelExprExecPlanBase marker execInfo) execInfo -- ^ handy uniqueifier for cases when we know the sub-plan could include duplicates
 
 -- | Get the original relational expression linked to the node. It can be used to generate the cache key, if relevant.
 originalRelExpr :: RelExprExecPlanBase a t -> Maybe (RelationalExprBase AttributeNames a)

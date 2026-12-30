@@ -17,6 +17,7 @@ import qualified StmContainers.Map as StmMap
 import Control.Concurrent.STM
 import qualified Data.Text as T
 import System.Random (initStdGen)
+import System.Environment (lookupEnv)
 
 type TestMode = Bool
 
@@ -237,7 +238,13 @@ launchServer daemonConfig mAddr = do
     pure False
     else do
       rando <- initStdGen
-      econn <- connectProjectM36 (InProcessConnectionInfo (persistenceStrategy daemonConfig) loggingNotificationCallback (ghcPkgPaths daemonConfig) basicDatabaseContext rando "admin")
+      llmConfig' <- do
+        -- the api key can never be passed through cli args for security reasons (to not show up in process viewers)
+        mApiKey <- lookupEnv "OPENAI_API_KEY"
+        pure $ case (mApiKey, llmConfig daemonConfig)  of
+          (Just apiKey', Just conf) -> Just (conf { apiKey = Just (T.pack apiKey') })
+          (_, conf) -> conf
+      econn <- connectProjectM36 (InProcessConnectionInfo (persistenceStrategy daemonConfig) loggingNotificationCallback (ghcPkgPaths daemonConfig) basicDatabaseContext rando "admin" llmConfig')
       case econn of 
         Left err -> do      
           hPutStrLn stderr ("Failed to create database connection: " ++ show err)

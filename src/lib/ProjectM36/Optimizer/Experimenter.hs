@@ -4,7 +4,8 @@
 module ProjectM36.Optimizer.Experimenter where
 
 import ProjectM36.Cache.RelationalExprCache as RelExprCache (RelExprCache, add)
-import ProjectM36.CostBasedOptimizer (OptimizerSuggestion(..), SuggestionReason(..), OptimizerStats)
+import ProjectM36.CostBasedOptimizer (OptimizerStats)
+import ProjectM36.Optimizer.Types (OptimizerSuggestion(..), SuggestionReason(..))
 import ProjectM36.SystemMemory
 import ProjectM36.Base
 import ProjectM36.Optimizer as Opt

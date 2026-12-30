@@ -1,5 +1,6 @@
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 module ProjectM36.CostBasedOptimizer where
+import ProjectM36.Optimizer.Types
 import ProjectM36.Base (PinnedRelationalExpr, RelationalExprBase(..))
 import ProjectM36.AttributeNamesBase (GraphRefRelationalExpr)
 import ProjectM36.Cache.RelationalExprCache as RelExprCache
@@ -62,17 +63,6 @@ suggestOptimization cache stats =
               pure [AddBtreeSuggestion expr ObviousImprovementReason]
             Just _ -> pure []
         _ -> pure []
-
--- | Create the suggested optimization and test that the cost is reduced.
---runExperiment :: ReorgSuggestion -> GraphRefRelationalExpr -> Cost -> IO Cost
---runExperiment suggestion gfExpr unoptimizedCost = postOptCost
--- the relational expression can be used as a reason for creating the suggested btree representation
-data OptimizerSuggestion = AddBtreeSuggestion PinnedRelationalExpr SuggestionReason  
-                       -- RemoveBtreeSuggestion PinnedRelationalExpr SuggestionReason
-
-data SuggestionReason = TestIfFasterThanMsReason PinnedRelationalExpr NominalDiffTime |
-                        -- ^ Test if creation of the representation serves this pinned query faster than x. If it does, retain it.
-                        ObviousImprovementReason
 
 -- PDF: f(x) = (alpha * xm^alpha) / x^(alpha+1)   for x >= xm
 paretoProbabilityDistributionF :: Double -> Double -> Double -> Double

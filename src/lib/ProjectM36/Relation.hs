@@ -8,7 +8,7 @@ import ProjectM36.Base
 import ProjectM36.Tuple
 import qualified ProjectM36.TupleSet as TS
 import qualified ProjectM36.Attribute as A
-import ProjectM36.TupleSet
+import ProjectM36.TupleSet (mkTupleSetFromList, verifyTupleSet, mkTupleSet, tupleSetUnion)
 import ProjectM36.Error
 --import qualified Control.Parallel.Strategies as P
 import qualified ProjectM36.TypeConstructorDef as TCD

@@ -1,9 +1,8 @@
---create a bunch of orphan instances for use with the websocket server
+--create a bunch of orphan instances for use with websocket server and LLM serialization
 {-# LANGUAGE FlexibleInstances #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
-module ProjectM36.Server.RemoteCallTypes.Json where
+module ProjectM36.Base.Json where
 import ProjectM36.AtomFunctionError
-import ProjectM36.AttributeNamesExprBase
 import ProjectM36.Base
 import ProjectM36.DataFrame
 import ProjectM36.IsomorphicSchema.Types
@@ -24,20 +23,20 @@ import Data.Time.Calendar
 import Data.UUID
 import Data.Scientific
 
-instance ToJSON RelationalExpr
-instance FromJSON RelationalExpr
+instance (ToJSON attrNames, ToJSON a) => ToJSON (RelationalExprBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (RelationalExprBase attrNames a)
 
-instance ToJSON TupleExpr
-instance FromJSON TupleExpr
+instance (ToJSON attrNames, ToJSON a) => ToJSON (TupleExprBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (TupleExprBase attrNames a)
 
-instance ToJSON TupleExprs
-instance FromJSON TupleExprs
+instance (ToJSON attrNames, ToJSON a) => ToJSON (TupleExprsBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (TupleExprsBase attrNames a)
 
-instance ToJSON RestrictionPredicateExpr
-instance FromJSON RestrictionPredicateExpr
+instance (ToJSON attrNames, ToJSON a) => ToJSON (RestrictionPredicateExprBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (RestrictionPredicateExprBase attrNames a)
 
-instance ToJSON AtomExpr
-instance FromJSON AtomExpr
+instance (ToJSON attrNames, ToJSON a) => ToJSON (AtomExprBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (AtomExprBase attrNames a)
 
 instance ToJSON RelationTupleSet
 instance FromJSON RelationTupleSet
@@ -60,11 +59,11 @@ instance ToJSON Attribute where
 instance FromJSON Attribute where
   parseJSON = withObject "Attribute" $ \v -> Attribute <$> v .: "name" <*> v .: "type"
 
-instance ToJSON ExtendTupleExpr
-instance FromJSON ExtendTupleExpr
+instance (ToJSON attrNames, ToJSON a) => ToJSON (ExtendTupleExprBase attrNames a)
+instance (FromJSON attrNames, FromJSON a) => FromJSON (ExtendTupleExprBase attrNames a)
 
-instance ToJSON AttributeExpr
-instance FromJSON AttributeExpr
+instance ToJSON a => ToJSON (AttributeExprBase a)
+instance FromJSON a => FromJSON (AttributeExprBase a)
 
 instance ToJSON AtomType
 instance FromJSON AtomType
@@ -235,8 +234,8 @@ instance FromJSON PersistenceError
 instance ToJSON AtomFunctionError
 instance FromJSON AtomFunctionError
 
-instance ToJSON WithNameExpr
-instance FromJSON WithNameExpr
+instance (ToJSON a) => ToJSON (WithNameExprBase a)
+instance (FromJSON a) => FromJSON (WithNameExprBase a)
 
 instance ToJSON (ScalarExprBase ColumnProjectionName)
 instance FromJSON (ScalarExprBase ColumnProjectionName)
@@ -330,3 +329,6 @@ instance FromJSON DBCFunctionPermission
 
 instance ToJSON ACLPermission
 instance FromJSON ACLPermission
+
+instance ToJSON GraphRefTransactionMarker
+instance FromJSON GraphRefTransactionMarker

@@ -2,6 +2,7 @@
 module ProjectM36.RelationalExpression.Types where
 import ProjectM36.Base
 import ProjectM36.Error
+import ProjectM36.Relation (ContextTuples)
 import ProjectM36.TransactionGraph.Types
 import ProjectM36.DatabaseContext.Types
 import ProjectM36.ScriptSession
@@ -106,3 +107,5 @@ mkRelationalExprEnv ctx graph =
   { re_context = ctx,
     re_graph = graph,
     re_extra = Nothing }
+
+type ExtendTupleProcessor = (Attributes, RelationTuple -> ContextTuples -> Either RelationalError RelationTuple)
