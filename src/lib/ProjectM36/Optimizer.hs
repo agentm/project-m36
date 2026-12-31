@@ -2,6 +2,7 @@
 module ProjectM36.Optimizer where
 import qualified ProjectM36.StaticOptimizer as StaticOpt
 import qualified ProjectM36.CostBasedOptimizer as CostBasedOpt
+import qualified ProjectM36.Optimizer.Background as BgOptimizer
 import ProjectM36.Cache.RelationalExprCache as RelExprCache
 import ProjectM36.RelationalExpression
 import ProjectM36.RelationalExpression.Types
@@ -49,7 +50,8 @@ data OptimizerEnv r =
   OptimizerEnv {
    optCache :: RelExprCache,
    optStats :: CostBasedOpt.OptimizerStats,
-   optRandomGen :: r
+   optRandomGen :: r,
+   optBackgroundOptimizer :: Maybe BgOptimizer.BackgroundOptimizer
    }
 
 optimizeAndEvalRelationalExpr :: RandomGen r => OptimizerEnv r -> RelationalExprEnv -> AttrExprs.RelationalExpr -> IO (Either RelationalError Relation)
@@ -97,9 +99,13 @@ evalGraphRefRelationalExprWithCache optEnv gfEnv gfExpr =
         Left err -> pure (Left err)
         Right resultStream -> do
           --convert tuple stream into relation- we could push the results to the socket directly without materializing the entire relation
-          relationResult <- streamRelationAsRelation resultStream
+          (relationResult, mPostExecPlan) <- streamRelationAsRelationWithPlan resultStream
           relationResult' <- evaluate (force relationResult)
           endExecTime <- getCurrentTime
+          case (optBackgroundOptimizer optEnv, mPostExecPlan) of
+            (Just bgOpt, Just postExecPlan) ->
+              BgOptimizer.notifyOptimizer bgOpt (BgOptimizer.RanGraphRefRelationalExpr postExecPlan)
+            _ -> pure ()
           let execDiffTime = endExecTime `diffUTCTime` startExecTime
           --add to the cache- we cannot add uncommitted data to the cache since uncommitted data does not have a unique key (transaction id) (should uncommitted data be able to be cached with a transaction id that has not been committed?)
               mCacheKey :: Maybe (RelationalExprBase AttributeNames TransactionId)

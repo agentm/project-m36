@@ -411,7 +411,8 @@ mkOptEnv :: InProcessConnectionConf -> Opt.OptimizerEnv StdGen
 mkOptEnv conf =
   Opt.OptimizerEnv { Opt.optCache = ipRelExprCache conf,
                      Opt.optStats = ipCostStats conf,
-                     Opt.optRandomGen = ipRandomGen conf
+                     Opt.optRandomGen = ipRandomGen conf,
+                     Opt.optBackgroundOptimizer = ipBackgroundOptimizer conf
                    }
 
 --convert RPC errors into exceptions
