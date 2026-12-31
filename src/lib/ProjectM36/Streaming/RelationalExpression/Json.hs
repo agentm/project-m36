@@ -89,6 +89,7 @@ instance ToJSON info => ToJSON (RelExprExecPlanBase GraphRefTransactionMarker in
                  "subPlan" .= subPlan ]
 
 instance ToJSON PlanNodeExecutionInfo where
-  toJSON (PlanNodeExecutionInfo infoRec) =
-    object ["duration_seconds" .= realToFrac @_ @Double infoRec]
+  toJSON infoRec =
+    object ["duration_seconds" .= realToFrac @_ @Double (duration infoRec),
+            "from_memory_cache" .= fromMemoryCache infoRec ]
     

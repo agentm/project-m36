@@ -18,7 +18,11 @@ type GraphRefRelExprExecPlan = RelExprExecPlanBase GraphRefTransactionMarker ()
 
 type PostExecutionGraphRefRelExprExecPlan = RelExprExecPlanBase GraphRefTransactionMarker PlanNodeExecutionInfo
 
-newtype PlanNodeExecutionInfo = PlanNodeExecutionInfo { duration :: DiffTime }
+
+data PlanNodeExecutionInfo =
+  ServedFromMemoryCacheExecutionInfo |
+  ProcessedTupleCountExecutionInfo Int
+
   
   --this will become more useful once we have multiple join strategies, etc.
 -- a: transaction marker

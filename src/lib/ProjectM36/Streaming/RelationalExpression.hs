@@ -238,12 +238,15 @@ streamRelationMap newAttrs fun (StreamRelation _ tupSIn) =
         tup' <- fun tup
         liftIO $ evaluate (force tup')
 
---parFilter 
+addExecInfo :: GraphRefRelExprExecPlan -> PlanNodeExecutionInfo -> PostExecutionGraphRefRelExprExecPlan
+addExecInfo plan info =
+  fmap (const info) plan
+  
 
 type CacheKeyBlackList = HS.HashSet PinnedRelationalExpr
 --until we can stream results to disk or socket, we return a lazy-list-based Relation
 -- | Build a tuple stream from an execution plan to enable parallel execution.
-executePlan :: GraphRefRelExprExecPlan -> ContextTuples -> GraphRefRelationalExprEnv -> CacheKeyBlackList -> RelExprCache -> IO (Either RelationalError (StreamRelation IO))
+executePlan :: GraphRefRelExprExecPlan -> ContextTuples -> GraphRefRelationalExprEnv -> CacheKeyBlackList -> RelExprCache -> IO (Either RelationalError (StreamRelation IO, PostExecutionGraphRefRelExprExecPlan))
 {-executePlan (ReadTuplesFromMemoryPlan attrs tupSet ()) _ _ _cache =
   pure $ StreamRelation attrs (Stream.fromList (asList tupSet))
 executePlan (StreamTuplesFromCacheFilePlan{}) _ _ _cache =
@@ -272,7 +275,7 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                     case result cacheInfo of
                       -- a btree is probably not that valuable here, but we may have this format for a different query and use it as a proxy for sorted data
                       BTreeRep _pinnedRelExpr attrs btree -> do
-                        pure (Right (StreamRelation attrs (BT.toTupleStream attrs btree)))
+                        pure (Right (StreamRelation attrs (BT.toTupleStream attrs btree), addExecInfo plan ServedFromMemoryCacheExecutionInfo))
                       PinnedExpressionRep pinnedRelExpr -> do
                         -- plan and execute alternative, cached expression which is equivalent to the results of the origPlan
                         let eNewPlan = planGraphRefRelationalExpr (toGraphRefRelationalExpr pinnedRelExpr) (freshGraphRefRelationalExprEnv Nothing emptyTransactionGraph)
@@ -281,7 +284,7 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                           Right newPlan -> do
                             executePlan newPlan ctxTuples gfEnv (HS.insert cacheKey cacheKeyBlackList) cache --prevent infinite loop using key blacklist
                       UnsortedTupleSetRep attrs tupSet -> do
-                        pure (Right (StreamRelation attrs (Stream.fromList (asList tupSet))))
+                        pure (Right (StreamRelation attrs (Stream.fromList (asList tupSet)), addExecInfo plan ServedFromMemoryCacheExecutionInfo))
                       SortedTuplesRep _tupList _sortInfo -> error "sortedtupsrep unimplemented"
 --                      BTreeRep _pexpr bt -> error "unimplemented"
   case plan of
@@ -290,10 +293,10 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
         eRelS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
         case eRelS of
           Left err -> pure (Left err)
-          Right relS -> do
+          Right (relS, postPlan) -> do
             let newAttrs = renameAttributes' attrsAssoc (sRelAttributes relS)
             --potential optimization- lookup attrs in advance to rename the correct vector index
-            pure (Right (streamRelationMap newAttrs (pure . tupleRenameAttributes attrsAssoc) relS))
+            pure (Right (streamRelationMap newAttrs (pure . tupleRenameAttributes attrsAssoc) relS, postPlan))
             
     RestrictTupleStreamPlan restrictionFilter _predExpr expr () _origExpr ->
       checkCacheOr $ do
