@@ -74,7 +74,9 @@ addBTreeExperiment rando pinnedExpr graph cache reason optStats' = do
   let gfExpr = toGraphRefRelationalExpr pinnedExpr
       optimizerEnv = OptimizerEnv { optCache = cache,
                                     optStats = optStats',
-                                    optRandomGen = rando }
+                                    optRandomGen = rando,
+                                    optBackgroundOptimizer = Nothing --suspicious
+                                  }
       gfEnv = GraphRefRelationalExprEnv { gre_context = Nothing,
                                           gre_graph = graph,
                                           gre_extra = Nothing }

@@ -1,4 +1,4 @@
-{-# LANGUAGE DeriveFunctor, DeriveFoldable, DeriveTraversable #-}
+{-# LANGUAGE DeriveFunctor, DeriveFoldable, DeriveTraversable, DeriveGeneric #-}
 module ProjectM36.Streaming.RelationalExpression.Types where
 import ProjectM36.Base
 import ProjectM36.RelationalExpression.Types (ExtendTupleProcessor)
@@ -6,7 +6,8 @@ import ProjectM36.Relation (RestrictionFilter)
 
 import qualified Data.Set as S
 import Control.Exception
-import Data.Time.Clock (DiffTime)
+--import Data.Time.Clock (DiffTime)
+import GHC.Generics
 
 newtype CacheMissException = CacheMissException FilePath
   deriving Show
@@ -24,7 +25,7 @@ data PlanNodeExecutionInfo =
   ServedFromMemoryCacheExecutionInfo Int |
   NotExecutedExecutionInfo |
   ProcessedTupleCountExecutionInfo Int
-  deriving (Show, Eq)
+  deriving (Show, Eq, Generic)
 
   
   --this will become more useful once we have multiple join strategies, etc.
