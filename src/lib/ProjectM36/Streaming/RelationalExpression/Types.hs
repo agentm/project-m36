@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveFunctor, DeriveFoldable, DeriveTraversable #-}
 module ProjectM36.Streaming.RelationalExpression.Types where
 import ProjectM36.Base
 import ProjectM36.RelationalExpression.Types (ExtendTupleProcessor)
@@ -20,8 +21,10 @@ type PostExecutionGraphRefRelExprExecPlan = RelExprExecPlanBase GraphRefTransact
 
 
 data PlanNodeExecutionInfo =
-  ServedFromMemoryCacheExecutionInfo |
+  ServedFromMemoryCacheExecutionInfo Int |
+  NotExecutedExecutionInfo |
   ProcessedTupleCountExecutionInfo Int
+  deriving (Show, Eq)
 
   
   --this will become more useful once we have multiple join strategies, etc.
@@ -61,6 +64,4 @@ data RelExprExecPlanBase marker execInfo =
                        MakeRelationFromExprsPlan (Maybe [AttributeExprBase marker]) (TupleExprsBase AttributeNames marker) execInfo |
                        ExistingRelationPlan Relation execInfo |
                        UniqueifyTupleStreamPlan (RelExprExecPlanBase marker execInfo) execInfo -- ^ handy uniqueifier for cases when we know the sub-plan could include duplicates
-               
-
-
+  deriving (Functor, Foldable, Traversable)

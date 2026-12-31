@@ -21,12 +21,14 @@ import ProjectM36.Relation.Representation
 import Streamly.Data.Stream (Stream)
 import qualified Streamly.Data.Stream as Stream
 import qualified Streamly.Data.Stream.Prelude as Stream
+import qualified Streamly.Data.Fold as Fold
 import qualified Streamly.Internal.Data.Stream as SD
 import qualified Streamly.Data.StreamK as StreamK
 import Prettyprinter
 import Prettyprinter.Render.Text
 
 import qualified Data.Map as M
+import Data.Maybe (fromMaybe)
 import Control.Monad.IO.Class
 import qualified Data.Vector as V
 import qualified Data.HashSet as HS
@@ -214,39 +216,169 @@ planGraphRefRelationalExpr (With macros expr) gfEnv =
   --TODO: determine if macros should be expanded or executed separately- perhaps calculate how many times a macro appears and it's calculation and size cost to determine if it should be precalculated.
   planGraphRefRelationalExpr (substituteWithNameMacros macros expr) gfEnv
 
+data StreamEvent =
+  TupleEvent !RelationTuple |
+  PlanSummaryEvent !PostExecutionGraphRefRelExprExecPlan
+
 data StreamRelation m = StreamRelation {
   sRelAttributes :: Attributes,
-  sRelTupStream :: Stream m RelationTuple
+  sRelEventStream :: Stream m StreamEvent
   }
 
+-- | Extract only the tuple stream from a 'StreamRelation', discarding plan summary events.
+sRelTupStream :: Monad m => StreamRelation m -> Stream m RelationTuple
+sRelTupStream = Stream.mapMaybe extractTuple . sRelEventStream
+  where
+    extractTuple (TupleEvent t) = Just t
+    extractTuple (PlanSummaryEvent _) = Nothing
+
+foldEventStream ::
+  Monad m =>
+  Stream m StreamEvent ->
+  m ([RelationTuple], Maybe PostExecutionGraphRefRelExprExecPlan)
+foldEventStream eventS = do
+  (revTups, mPlan) <- Stream.fold (Fold.foldl' step ([], Nothing)) eventS
+  pure (reverse revTups, mPlan)
+  where
+    step (acc, mPlan) (TupleEvent t) = (t : acc, mPlan)
+    step (acc, _) (PlanSummaryEvent p) = (acc, Just p)
+
+foldEventStreamToHashSet ::
+  Monad m =>
+  Stream m StreamEvent ->
+  m (HS.HashSet RelationTuple, Maybe PostExecutionGraphRefRelExprExecPlan)
+foldEventStreamToHashSet =
+  Stream.fold (Fold.foldl' step (mempty, Nothing))
+  where
+    step (!acc, mPlan) (TupleEvent t) = (HS.insert t acc, mPlan)
+    step (!acc, _) (PlanSummaryEvent p) = (acc, Just p)
+
+-- | Process a tuple stream into a Relation along with its post-execution plan summary. This function presumes all validation has already been completed and will not remove duplicate tuples or tuples which do not match the attributes.
+streamRelationAsRelationWithPlan ::
+  Monad m =>
+  StreamRelation m ->
+  m (Relation, Maybe PostExecutionGraphRefRelExprExecPlan)
+streamRelationAsRelationWithPlan (StreamRelation attrs eventS) = do
+  (tupSet, mPlan) <- foldEventStream eventS
+  pure (Relation attrs (RelationTupleSet tupSet), mPlan)
 
 -- | Process a tuple stream into a Relation. This function presumes all validation has already been completed and will not remove duplicate tuples or tuples which do not match the attributes.
-streamRelationAsRelation :: MonadIO m => StreamRelation m -> m Relation
-streamRelationAsRelation (StreamRelation attrs tupS) = do
-  tupSet <- Stream.toList tupS
-  pure (Relation attrs (RelationTupleSet tupSet))
+streamRelationAsRelation :: Monad m => StreamRelation m -> m Relation
+streamRelationAsRelation relS = fst <$> streamRelationAsRelationWithPlan relS
 
+-- | Convert a raw tuple stream into a 'StreamEvent' stream, counting emitted tuples via 'Stream.scanl' and appending the finalized plan summary event at the end.
+tupleStreamWithPlan ::
+  Monad m =>
+  (Int -> PostExecutionGraphRefRelExprExecPlan) ->
+  Stream m RelationTuple ->
+  Stream m StreamEvent
+tupleStreamWithPlan mkPlan tupS =
+  Stream.mapMaybe id $
+    Stream.scanl (fmap snd (Fold.foldl' step (0 :: Int, Nothing))) $
+      Stream.append (fmap Just tupS) (Stream.fromList [Nothing])
+  where
+    step (!cnt, _) (Just tup) =
+      let !cnt' = cnt + 1
+      in (cnt', Just (TupleEvent tup))
+    step (!cnt, _) Nothing =
+      (cnt, Just (PlanSummaryEvent (mkPlan cnt)))
 
--- a local variant of parallel stream map which includes deepseq
-streamRelationMap :: MonadIO m =>
-          Attributes ->
-          (RelationTuple -> m RelationTuple) -> StreamRelation m -> StreamRelation m
-streamRelationMap newAttrs fun (StreamRelation _ tupSIn) =
-  StreamRelation newAttrs (Stream.mapM eval tupSIn)
- where
-   eval tup = do
-        tup' <- fun tup
-        liftIO $ evaluate (force tup')
+-- a local variant of parallel stream map which includes deepseq and execution plan tracking
+streamRelationMap ::
+  MonadIO m =>
+  Attributes ->
+  (RelationTuple -> m RelationTuple) ->
+  (PostExecutionGraphRefRelExprExecPlan -> PlanNodeExecutionInfo -> PostExecutionGraphRefRelExprExecPlan) ->
+  StreamRelation m ->
+  StreamRelation m
+streamRelationMap newAttrs fun wrapPlan (StreamRelation _ eventSIn) =
+  StreamRelation newAttrs $
+    Stream.mapMaybe id $
+      Stream.scanl (fmap snd (Fold.foldlM' step (pure (0 :: Int, Nothing)))) eventSIn
+  where
+    step (!cnt, _) (TupleEvent tup) = do
+      tup' <- fun tup
+      tup'' <- liftIO $ evaluate (force tup')
+      let !cnt' = cnt + 1
+      pure (cnt', Just (TupleEvent tup''))
+    step (!cnt, _) (PlanSummaryEvent childPlan) =
+      pure (cnt, Just (PlanSummaryEvent (wrapPlan childPlan (ProcessedTupleCountExecutionInfo cnt))))
+
+-- | Filter tuples in an event stream while counting only those that pass the filter, preserving the child's plan summary even if all tuples are filtered out.
+filterEventStreamM ::
+  Monad m =>
+  (RelationTuple -> m Bool) ->
+  (PostExecutionGraphRefRelExprExecPlan -> PlanNodeExecutionInfo -> PostExecutionGraphRefRelExprExecPlan) ->
+  Stream m StreamEvent ->
+  Stream m StreamEvent
+filterEventStreamM predM wrapPlan eventSIn =
+  Stream.mapMaybe id $
+    Stream.scanl (fmap snd (Fold.foldlM' step (pure (0 :: Int, Nothing)))) eventSIn
+  where
+    step (!cnt, _) (TupleEvent tup) = do
+      keep <- predM tup
+      if keep
+        then do
+          let !cnt' = cnt + 1
+          pure (cnt', Just (TupleEvent tup))
+        else pure (cnt, Nothing)
+    step (!cnt, _) (PlanSummaryEvent childPlan) =
+      pure (cnt, Just (PlanSummaryEvent (wrapPlan childPlan (ProcessedTupleCountExecutionInfo cnt))))
+
+-- | Expand each tuple into zero or more tuples while counting total emitted tuples and propagating the plan summary.
+concatMapEventStream ::
+  Monad m =>
+  (RelationTuple -> [RelationTuple]) ->
+  (PostExecutionGraphRefRelExprExecPlan -> PlanNodeExecutionInfo -> PostExecutionGraphRefRelExprExecPlan) ->
+  Stream m StreamEvent ->
+  Stream m StreamEvent
+concatMapEventStream expandTuple wrapPlan eventSIn =
+  Stream.concatMap Stream.fromList $
+    Stream.scanl (fmap snd (Fold.foldl' step (0 :: Int, []))) eventSIn
+  where
+    step (!cnt, _) (TupleEvent tup) =
+      let expanded = expandTuple tup
+          !cnt' = cnt + length expanded
+      in (cnt', map TupleEvent expanded)
+    step (!cnt, _) (PlanSummaryEvent childPlan) =
+      (cnt, [PlanSummaryEvent (wrapPlan childPlan (ProcessedTupleCountExecutionInfo cnt))])
 
 addExecInfo :: GraphRefRelExprExecPlan -> PlanNodeExecutionInfo -> PostExecutionGraphRefRelExprExecPlan
 addExecInfo plan info =
   fmap (const info) plan
+
+setRootExecInfo ::
+  RelExprExecPlanBase marker execInfo ->
+  execInfo ->
+  RelExprExecPlanBase marker execInfo
+setRootExecInfo plan info =
+  case plan of
+    RestrictTupleStreamPlan rfilt predExpr e _ orig -> RestrictTupleStreamPlan rfilt predExpr e info orig
+    ProjectTupleStreamPlan attrs e _ orig -> ProjectTupleStreamPlan attrs e info orig
+    RenameTupleStreamPlan attrsAssoc e _ orig -> RenameTupleStreamPlan attrsAssoc e info orig
+    GroupTupleStreamPlan groupAttrs attrName e _ orig -> GroupTupleStreamPlan groupAttrs attrName e info orig
+    UngroupTupleStreamPlan attrName e _ orig -> UngroupTupleStreamPlan attrName e info orig
+    ExtendTupleStreamPlan proc extExpr e _ orig -> ExtendTupleStreamPlan proc extExpr e info orig
+    RelationValuedAttributeStreamPlan attr _ orig -> RelationValuedAttributeStreamPlan attr info orig
+    UnionTupleStreamsPlan e1 e2 _ orig -> UnionTupleStreamsPlan e1 e2 info orig
+    NaiveJoinTupleStreamsPlan e1 e2 _ orig -> NaiveJoinTupleStreamsPlan e1 e2 info orig
+    DifferenceTupleStreamsPlan e1 e2 _ orig -> DifferenceTupleStreamsPlan e1 e2 info orig
+    EqualTupleStreamsPlan e1 e2 _ orig -> EqualTupleStreamsPlan e1 e2 info orig
+    NotEqualTupleStreamsPlan e1 e2 _ orig -> NotEqualTupleStreamsPlan e1 e2 info orig
+    MakeStaticRelationPlan attrs tupSet _ -> MakeStaticRelationPlan attrs tupSet info
+    MakeRelationFromExprsPlan mAttrExprs tupExprs _ -> MakeRelationFromExprsPlan mAttrExprs tupExprs info
+    ExistingRelationPlan rel _ -> ExistingRelationPlan rel info
+    UniqueifyTupleStreamPlan e _ -> UniqueifyTupleStreamPlan e info
+
+markCachedPlan :: GraphRefRelExprExecPlan -> Int -> PostExecutionGraphRefRelExprExecPlan
+markCachedPlan plan tupCount =
+  setRootExecInfo (addExecInfo plan NotExecutedExecutionInfo) (ServedFromMemoryCacheExecutionInfo tupCount)
   
 
 type CacheKeyBlackList = HS.HashSet PinnedRelationalExpr
 --until we can stream results to disk or socket, we return a lazy-list-based Relation
 -- | Build a tuple stream from an execution plan to enable parallel execution.
-executePlan :: GraphRefRelExprExecPlan -> ContextTuples -> GraphRefRelationalExprEnv -> CacheKeyBlackList -> RelExprCache -> IO (Either RelationalError (StreamRelation IO, PostExecutionGraphRefRelExprExecPlan))
+executePlan :: GraphRefRelExprExecPlan -> ContextTuples -> GraphRefRelationalExprEnv -> CacheKeyBlackList -> RelExprCache -> IO (Either RelationalError (StreamRelation IO))
 {-executePlan (ReadTuplesFromMemoryPlan attrs tupSet ()) _ _ _cache =
   pure $ StreamRelation attrs (Stream.fromList (asList tupSet))
 executePlan (StreamTuplesFromCacheFilePlan{}) _ _ _cache =
@@ -275,7 +407,7 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                     case result cacheInfo of
                       -- a btree is probably not that valuable here, but we may have this format for a different query and use it as a proxy for sorted data
                       BTreeRep _pinnedRelExpr attrs btree -> do
-                        pure (Right (StreamRelation attrs (BT.toTupleStream attrs btree), addExecInfo plan ServedFromMemoryCacheExecutionInfo))
+                        pure (Right (StreamRelation attrs (tupleStreamWithPlan (markCachedPlan plan) (BT.toTupleStream attrs btree))))
                       PinnedExpressionRep pinnedRelExpr -> do
                         -- plan and execute alternative, cached expression which is equivalent to the results of the origPlan
                         let eNewPlan = planGraphRefRelationalExpr (toGraphRefRelationalExpr pinnedRelExpr) (freshGraphRefRelationalExprEnv Nothing emptyTransactionGraph)
@@ -284,47 +416,51 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                           Right newPlan -> do
                             executePlan newPlan ctxTuples gfEnv (HS.insert cacheKey cacheKeyBlackList) cache --prevent infinite loop using key blacklist
                       UnsortedTupleSetRep attrs tupSet -> do
-                        pure (Right (StreamRelation attrs (Stream.fromList (asList tupSet)), addExecInfo plan ServedFromMemoryCacheExecutionInfo))
+                        pure (Right (StreamRelation attrs (tupleStreamWithPlan (markCachedPlan plan) (Stream.fromList (asList tupSet)))))
                       SortedTuplesRep _tupList _sortInfo -> error "sortedtupsrep unimplemented"
 --                      BTreeRep _pexpr bt -> error "unimplemented"
   case plan of
-    RenameTupleStreamPlan attrsAssoc expr () _rexpr -> do
+    RenameTupleStreamPlan attrsAssoc expr () orig -> do
       checkCacheOr $ do
         eRelS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
         case eRelS of
           Left err -> pure (Left err)
-          Right (relS, postPlan) -> do
+          Right relS -> do
             let newAttrs = renameAttributes' attrsAssoc (sRelAttributes relS)
+                wrapPlan childPlan execInfo = RenameTupleStreamPlan attrsAssoc childPlan execInfo orig
             --potential optimization- lookup attrs in advance to rename the correct vector index
-            pure (Right (streamRelationMap newAttrs (pure . tupleRenameAttributes attrsAssoc) relS, postPlan))
+            pure (Right (streamRelationMap newAttrs (pure . tupleRenameAttributes attrsAssoc) wrapPlan relS))
             
-    RestrictTupleStreamPlan restrictionFilter _predExpr expr () _origExpr ->
+    RestrictTupleStreamPlan restrictionFilter predExpr expr () origExpr ->
       checkCacheOr $ do
         eStream <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
         case eStream of
           Left err -> pure (Left err)
-          Right (StreamRelation attrs tupS) -> do
-            let tupS' = Stream.filterM filt tupS
+          Right (StreamRelation attrs eventS) -> do
       -- since we are building up a stream data structure, we can represent in-stream failure using exceptions- we won't be able to execute the stream here to extract errors
-                filt t =
+            let filt t =
                   pure $ case restrictionFilter t ctxTuples of
                            Left err -> throw err -- this will blow up in a separate thread but streamly should shuttle it to the caller (I hope)
                            Right !t' -> t'
-            pure (Right (StreamRelation attrs tupS'))
-    ProjectTupleStreamPlan attrs expr () _ -> do
+                wrapPlan childPlan execInfo =
+                  RestrictTupleStreamPlan restrictionFilter predExpr childPlan execInfo origExpr
+                eventS' = filterEventStreamM filt wrapPlan eventS
+            pure (Right (StreamRelation attrs eventS'))
+    ProjectTupleStreamPlan attrs expr () orig -> do
       -- if the attrs are empty, then we can use a btree to check for existence on the expr
       checkCacheOr $ do
         eS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
         case eS of
           Left err -> pure (Left err)
-          Right (StreamRelation _ tupS) -> do
-            let tupS' = fmap projector tupS
+          Right relS -> do
             --optimize by projecting on vector indexes instead
-                projector t = case tupleProject attrs t of
-                                Left err -> throw err
-                                Right t' -> t'
-            pure (Right (StreamRelation attrs tupS'))
-    UnionTupleStreamsPlan exprA exprB () _ -> do
+            let projector t =
+                  pure $ case tupleProject attrs t of
+                           Left err -> throw err
+                           Right t' -> t'
+                wrapPlan childPlan execInfo = ProjectTupleStreamPlan attrs childPlan execInfo orig
+            pure (Right (streamRelationMap attrs projector wrapPlan relS))
+    UnionTupleStreamsPlan exprA exprB () orig -> do
       checkCacheOr $ do
         --ideally, the streams would have pre-ordered tuples and we could zip them together right away- if we have an ordered representation, we can drop the sorting here
   -- glue two streams together, then uniqueify
@@ -332,60 +468,95 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
         ePlanB <- executePlan exprB ctxTuples gfEnv cacheKeyBlackList cache
         case ePlanA of
           Left err -> pure (Left err)
-          Right (StreamRelation attrsA tupSa) ->
+          Right (StreamRelation attrsA eventSa) ->
             case ePlanB of
               Left err -> pure (Left err)
-              Right (StreamRelation _ tupSb) -> do
-                let tupS' = Stream.parList id [tupSa, tupSb]
-                pure (Right (StreamRelation attrsA tupS'))
-    EqualTupleStreamsPlan exprA exprB () _ -> do
+              Right (StreamRelation _ eventSb) -> do
+                let merged = Stream.parList id [fmap Left eventSa, fmap Right eventSb]
+                    step (!cnt, mPlanA, mPlanB, _) ev =
+                      case ev of
+                        Left (TupleEvent t) ->
+                          let !cnt' = cnt + 1
+                          in (cnt', mPlanA, mPlanB, Just (TupleEvent t))
+                        Right (TupleEvent t) ->
+                          let !cnt' = cnt + 1
+                          in (cnt', mPlanA, mPlanB, Just (TupleEvent t))
+                        Left (PlanSummaryEvent pA) ->
+                          case mPlanB of
+                            Just pB ->
+                              (cnt, Just pA, mPlanB, Just (PlanSummaryEvent (UnionTupleStreamsPlan pA pB (ProcessedTupleCountExecutionInfo cnt) orig)))
+                            Nothing ->
+                              (cnt, Just pA, Nothing, Nothing)
+                        Right (PlanSummaryEvent pB) ->
+                          case mPlanA of
+                            Just pA ->
+                              (cnt, mPlanA, Just pB, Just (PlanSummaryEvent (UnionTupleStreamsPlan pA pB (ProcessedTupleCountExecutionInfo cnt) orig)))
+                            Nothing ->
+                              (cnt, Nothing, Just pB, Nothing)
+                    getOut (_, _, _, out) = out
+                    eventS' = Stream.mapMaybe id $
+                      Stream.scanl (fmap getOut (Fold.foldl' step (0 :: Int, Nothing, Nothing, Nothing))) merged
+                pure (Right (StreamRelation attrsA eventS'))
+    EqualTupleStreamsPlan exprA exprB () orig -> do
       checkCacheOr $ do
         ePlanA <- executePlan exprA ctxTuples gfEnv cacheKeyBlackList cache
         ePlanB <- executePlan exprB ctxTuples gfEnv cacheKeyBlackList cache
         case ePlanA of
           Left err -> pure (Left err)
-          Right (StreamRelation _ tupSa) ->
+          Right (StreamRelation _ eventSa) ->
             case ePlanB of
               Left err -> pure (Left err)
-              Right (StreamRelation _ tupSb) -> do
-                let hsA = tuplesHashSet tupSa
-                    hscmp = tuplesHashSet (Stream.parList id [tupSa, tupSb])
-                    tupS' = SD.unCross $ do
-                      tA <- liftIO hsA
-                      tcmp <- liftIO hscmp
-                      SD.Nested $ Stream.fromList $ 
-                        [RelationTuple mempty mempty | HS.size tA == HS.size tcmp]
-                pure (Right (StreamRelation mempty tupS'))
-    RelationValuedAttributeStreamPlan relAttr () _ -> checkCacheOr $ do
+              Right (StreamRelation _ eventSb) -> do
+                let eventS' = SD.unCross $ do
+                      (tA, mPlanA) <- liftIO $ foldEventStreamToHashSet eventSa
+                      (tB, mPlanB) <- liftIO $ foldEventStreamToHashSet eventSb
+                      let planA = fromMaybe (addExecInfo exprA NotExecutedExecutionInfo) mPlanA
+                          planB = fromMaybe (addExecInfo exprB NotExecutedExecutionInfo) mPlanB
+                          resTups = [RelationTuple mempty mempty | tA == tB]
+                          mkPlan cnt = EqualTupleStreamsPlan planA planB (ProcessedTupleCountExecutionInfo cnt) orig
+                      SD.Nested $ tupleStreamWithPlan mkPlan (Stream.fromList resTups)
+                pure (Right (StreamRelation mempty eventS'))
+    RelationValuedAttributeStreamPlan relAttr () orig -> checkCacheOr $ do
       case contextTupleAtomForAttributeName ctxTuples (A.attributeName relAttr) of
         Left err -> pure (Left err)
         Right relAtom@(RelationAtom{}) -> do
           let newTup = RelationTuple (A.singleton relAttr) (V.singleton relAtom)
-              tupS = Stream.fromList [newTup]
-          pure (Right (StreamRelation (A.singleton relAttr) tupS))
+              mkPlan cnt = RelationValuedAttributeStreamPlan relAttr (ProcessedTupleCountExecutionInfo cnt) orig
+              eventS = tupleStreamWithPlan mkPlan (Stream.fromList [newTup])
+          pure (Right (StreamRelation (A.singleton relAttr) eventS))
         Right _ -> pure (Left (AttributeIsNotRelationValuedError (A.attributeName relAttr)))
     NotEqualTupleStreamsPlan exprA exprB () orig -> checkCacheOr $ do
-      eS <- executePlan (EqualTupleStreamsPlan exprA exprB () orig) ctxTuples gfEnv cacheKeyBlackList cache
-      case eS of
+      ePlanA <- executePlan exprA ctxTuples gfEnv cacheKeyBlackList cache
+      ePlanB <- executePlan exprB ctxTuples gfEnv cacheKeyBlackList cache
+      case ePlanA of
         Left err -> pure (Left err)
-        Right (StreamRelation _ tupS) -> do
-          let tupS' = SD.unCross $ do
-                el <- liftIO $ SD.head tupS
-                SD.Nested $ Stream.fromList $ case el of
-                                                 Nothing -> [RelationTuple mempty mempty]
-                                                 Just _ -> []
-          pure (Right (StreamRelation mempty tupS'))
+        Right (StreamRelation _ eventSa) ->
+          case ePlanB of
+            Left err -> pure (Left err)
+            Right (StreamRelation _ eventSb) -> do
+              let eventS' = SD.unCross $ do
+                    (tA, mPlanA) <- liftIO $ foldEventStreamToHashSet eventSa
+                    (tB, mPlanB) <- liftIO $ foldEventStreamToHashSet eventSb
+                    let planA = fromMaybe (addExecInfo exprA NotExecutedExecutionInfo) mPlanA
+                        planB = fromMaybe (addExecInfo exprB NotExecutedExecutionInfo) mPlanB
+                        resTups = [RelationTuple mempty mempty | tA /= tB]
+                        mkPlan cnt = NotEqualTupleStreamsPlan planA planB (ProcessedTupleCountExecutionInfo cnt) orig
+                    SD.Nested $ tupleStreamWithPlan mkPlan (Stream.fromList resTups)
+              pure (Right (StreamRelation mempty eventS'))
     MakeStaticRelationPlan attrs tupSet () -> checkCacheOr $ do
-      pure (Right (StreamRelation attrs (Stream.fromList (asList tupSet))))
-    MakeRelationFromExprsPlan mAttrExprs tupExprs _ -> checkCacheOr $ do
+      let mkPlan cnt = MakeStaticRelationPlan attrs tupSet (ProcessedTupleCountExecutionInfo cnt)
+      pure (Right (StreamRelation attrs (tupleStreamWithPlan mkPlan (Stream.fromList (asList tupSet)))))
+    MakeRelationFromExprsPlan mAttrExprs tupExprs () -> checkCacheOr $ do
       let expr = MakeRelationFromExprs mAttrExprs tupExprs
       case runGraphRefRelationalExprM gfEnv (evalGraphRefRelationalExpr expr) of
         Left err -> pure (Left err)
         Right rel ->
-          pure (Right (StreamRelation (attributes rel) (Stream.fromList (asList (tupleSet rel)))))
+          let mkPlan cnt = MakeRelationFromExprsPlan mAttrExprs tupExprs (ProcessedTupleCountExecutionInfo cnt)
+          in pure (Right (StreamRelation (attributes rel) (tupleStreamWithPlan mkPlan (Stream.fromList (asList (tupleSet rel))))))
     ExistingRelationPlan rel () -> do
-      pure (Right (StreamRelation (attributes rel) (Stream.fromList (asList (tupleSet rel)))))
-    ExtendTupleStreamPlan (newAttrs, extendProcessor) _extendExpr expr () _ -> checkCacheOr $ do
+      let mkPlan cnt = ExistingRelationPlan rel (ProcessedTupleCountExecutionInfo cnt)
+      pure (Right (StreamRelation (attributes rel) (tupleStreamWithPlan mkPlan (Stream.fromList (asList (tupleSet rel))))))
+    ExtendTupleStreamPlan extendProc@(newAttrs, extendProcessor) extendExpr expr () orig -> checkCacheOr $ do
       eRelS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
       case eRelS of
         Left err -> pure (Left err)
@@ -394,23 +565,25 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                 case extendProcessor tup ctxTuples of
                   Left err -> throw err
                   Right t' -> pure t'
-          pure (Right (streamRelationMap newAttrs extender relS))
-    NaiveJoinTupleStreamsPlan exprA exprB () _ -> checkCacheOr $ do
+              wrapPlan childPlan execInfo = ExtendTupleStreamPlan extendProc extendExpr childPlan execInfo orig
+          pure (Right (streamRelationMap newAttrs extender wrapPlan relS))
+    NaiveJoinTupleStreamsPlan exprA exprB () orig -> checkCacheOr $ do
       --naive join by scanning both exprB into a list for repeated O(n^2) scans which is fine for "small" tables
       eSA <- executePlan exprA ctxTuples gfEnv cacheKeyBlackList cache
       eSB <- executePlan exprB ctxTuples gfEnv cacheKeyBlackList cache
       case eSA of
         Left err -> pure (Left err)
-        Right (StreamRelation attrsA tupSa) ->
+        Right (StreamRelation attrsA eventSa) ->
           case eSB of
             Left err -> pure (Left err)
-            Right (StreamRelation attrsB tupSb) -> do
+            Right (StreamRelation attrsB eventSb) -> do
               case joinAttributes attrsA attrsB of
                 Left err -> pure (Left err)
                 Right attrsOut -> do
-                  let tupS' = SD.unCross $ do
-                        bTupleList <- liftIO $ Stream.toList tupSb        
-                        let tupleJoiner :: RelationTuple -> [RelationTuple]
+                  let eventS' = SD.unCross $ do
+                        (bTupleList, mPlanB) <- liftIO $ foldEventStream eventSb
+                        let planB = fromMaybe (addExecInfo exprB NotExecutedExecutionInfo) mPlanB
+                            tupleJoiner :: RelationTuple -> [RelationTuple]
                             tupleJoiner tupleFromA =
                               concatMap (\tupleFromB ->
                                         case singleTupleJoin attrsOut tupleFromA tupleFromB of
@@ -418,28 +591,31 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                                           Right Nothing -> []
                                           Right (Just joinedTuple) -> [joinedTuple]
                                     ) bTupleList
-                        SD.Nested $ Stream.concatMap (Stream.fromList . tupleJoiner) tupSa
-                  pure (Right (StreamRelation attrsOut tupS'))
+                            wrapPlan planA execInfo = NaiveJoinTupleStreamsPlan planA planB execInfo orig
+                        SD.Nested $ concatMapEventStream tupleJoiner wrapPlan eventSa
+                  pure (Right (StreamRelation attrsOut eventS'))
                   
-    DifferenceTupleStreamsPlan exprA exprB () _ -> checkCacheOr $ do
+    DifferenceTupleStreamsPlan exprA exprB () orig -> checkCacheOr $ do
       eSA <- executePlan exprA ctxTuples gfEnv cacheKeyBlackList cache
       eSB <- executePlan exprB ctxTuples gfEnv cacheKeyBlackList cache
       case eSA of
         Left err -> pure (Left err)
-        Right (StreamRelation attrsA tupSa) ->
+        Right (StreamRelation attrsA eventSa) ->
           case eSB of
             Left err -> pure (Left err)
-            Right (StreamRelation _ tupSb) -> do
-              let tupS' = SD.unCross $ do
-                    bTupleList <- liftIO $ Stream.toList tupSb        
-                    SD.Nested $ Stream.filter (`notElem` bTupleList) tupSa
-              pure (Right (StreamRelation attrsA tupS'))
+            Right (StreamRelation _ eventSb) -> do
+              let eventS' = SD.unCross $ do
+                    (bTupleList, mPlanB) <- liftIO $ foldEventStream eventSb
+                    let planB = fromMaybe (addExecInfo exprB NotExecutedExecutionInfo) mPlanB
+                        wrapPlan planA execInfo = DifferenceTupleStreamsPlan planA planB execInfo orig
+                    SD.Nested $ filterEventStreamM (\t -> pure (t `notElem` bTupleList)) wrapPlan eventSa
+              pure (Right (StreamRelation attrsA eventS'))
     GroupTupleStreamPlan groupAttrs newAttrName expr () orig -> checkCacheOr $ do
       --naive implementation scans for image relation for each grouped value
       eS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
       case eS of
         Left err -> pure (Left err)
-        Right (StreamRelation attrsIn tupS) -> do
+        Right (StreamRelation attrsIn eventS) -> do
           let nonGroupAttrNames = nonMatchingAttributeNameSet groupAttrNames (A.attributeNameSet attrsIn)
               groupAttrNames = A.attributeNameSet groupAttrs
           case projectionAttributesForNames nonGroupAttrNames attrsIn of
@@ -448,33 +624,33 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
               case projectionAttributesForNames groupAttrNames attrsIn of
                 Left err -> pure (Left err)
                 Right groupProjectionAttributes -> do
-                  eGroupS <- executePlan (UniqueifyTupleStreamPlan (ProjectTupleStreamPlan nonGroupProjectionAttributes expr () orig) ()) ctxTuples gfEnv cacheKeyBlackList cache
-                  case eGroupS of
-                    Left err -> pure (Left err)
-                    Right (StreamRelation _ nonGroupProjectionTupS) -> do
-                      let outAttrs = addAttribute newAttr nonGroupProjectionAttributes
-                          matchAttrs = V.fromList $ S.toList $ attributeNameSet nonGroupProjectionAttributes
-                          newAttr = Attribute newAttrName (RelationAtomType groupProjectionAttributes)
-                          tupS' = SD.unCross $ do
-                            origTupList <- liftIO $ Stream.toList tupS
+                  let outAttrs = addAttribute newAttr nonGroupProjectionAttributes
+                      matchAttrs = V.fromList $ S.toList $ attributeNameSet nonGroupProjectionAttributes
+                      newAttr = Attribute newAttrName (RelationAtomType groupProjectionAttributes)
+                      ehandler (Left err) = throw err
+                      ehandler (Right t) = t
+                      eventS' = SD.unCross $ do
+                        (origTupList, mChildPlan) <- liftIO $ foldEventStream eventS
+                        let childPlan = fromMaybe (addExecInfo expr NotExecutedExecutionInfo) mChildPlan
+                            nonGroupProjectionTups = HS.fromList (map (ehandler . tupleProject nonGroupProjectionAttributes) origTupList)
                             -- find matching tuples from list
-                            let singleTupleGroupMatcher tup =
-                                  let matchingTuples =
-                                        filter (\groupTup ->
-                                              atomsForAttributeNames matchAttrs tup == atomsForAttributeNames matchAttrs groupTup) origTupList
-                                      newtups = RelationTupleSet $ map (ehandler . tupleProject groupProjectionAttributes) matchingTuples 
-                                      ehandler (Left err) = throw err
-                                      ehandler (Right t) = t
-                                      groupedRel = Relation groupProjectionAttributes newtups
-                                  in
-                                    tupleExtend tup (RelationTuple (A.singleton newAttr) (V.singleton (RelationAtom groupedRel)))
-                            SD.Nested $ fmap singleTupleGroupMatcher nonGroupProjectionTupS
-                      pure (Right (StreamRelation outAttrs tupS'))
-    UngroupTupleStreamPlan groupAttrName expr () _ -> checkCacheOr $ do
+                            singleTupleGroupMatcher tup =
+                              let matchingTuples =
+                                    filter (\groupTup ->
+                                          atomsForAttributeNames matchAttrs tup == atomsForAttributeNames matchAttrs groupTup) origTupList
+                                  newtups = RelationTupleSet $ map (ehandler . tupleProject groupProjectionAttributes) matchingTuples 
+                                  groupedRel = Relation groupProjectionAttributes newtups
+                              in
+                                tupleExtend tup (RelationTuple (A.singleton newAttr) (V.singleton (RelationAtom groupedRel)))
+                            groupedTupS = fmap singleTupleGroupMatcher (StreamK.toStream (StreamK.fromFoldable nonGroupProjectionTups))
+                            mkPlan cnt = GroupTupleStreamPlan groupAttrs newAttrName childPlan (ProcessedTupleCountExecutionInfo cnt) orig
+                        SD.Nested $ tupleStreamWithPlan mkPlan groupedTupS
+                  pure (Right (StreamRelation outAttrs eventS'))
+    UngroupTupleStreamPlan groupAttrName expr () orig -> checkCacheOr $ do
       eS <- executePlan expr ctxTuples gfEnv cacheKeyBlackList cache
       case eS of
         Left err -> pure (Left err)
-        Right (StreamRelation attrsIn tupS) -> do
+        Right (StreamRelation attrsIn eventS) -> do
           case atomTypeForAttributeName groupAttrName attrsIn of
             Right (RelationAtomType subRelAttrs) -> do
               let outAttrs = attrsIn <> subRelAttrs
@@ -484,20 +660,22 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                           Left err -> throw err
                           Right (RelationAtom r) -> r
                           Right _ -> throw (AttributeIsNotRelationValuedError groupAttrName) --typechecker should ensure that this never happens
-                        flattenedTuples = map (tupleExtend tup) (asList (tupleSet subrel))
                     in
-                      Stream.fromList flattenedTuples
-              pure (Right (StreamRelation outAttrs (Stream.concatMap ungroup' tupS)))
+                      map (tupleExtend tup) (asList (tupleSet subrel))
+                  wrapPlan childPlan execInfo = UngroupTupleStreamPlan groupAttrName childPlan execInfo orig
+              pure (Right (StreamRelation outAttrs (concatMapEventStream ungroup' wrapPlan eventS)))
             _ -> pure (Left (AttributeIsNotRelationValuedError groupAttrName))
     UniqueifyTupleStreamPlan e () -> checkCacheOr $ do
       eS <- executePlan e ctxTuples gfEnv cacheKeyBlackList cache
       case eS of
         Left err -> pure (Left err)
-        Right (StreamRelation attrs tupS) -> do
-          let tupS' = SD.unCross $ do
-                uniqTups <- liftIO $ tuplesHashSet tupS
-                SD.Nested $ StreamK.toStream (StreamK.fromFoldable uniqTups)
-          pure (Right (StreamRelation attrs tupS'))
+        Right (StreamRelation attrs eventS) -> do
+          let eventS' = SD.unCross $ do
+                (uniqTups, mChildPlan) <- liftIO $ foldEventStreamToHashSet eventS
+                let childPlan = fromMaybe (addExecInfo e NotExecutedExecutionInfo) mChildPlan
+                    mkPlan cnt = UniqueifyTupleStreamPlan childPlan (ProcessedTupleCountExecutionInfo cnt)
+                SD.Nested $ tupleStreamWithPlan mkPlan (StreamK.toStream (StreamK.fromFoldable uniqTups))
+          pure (Right (StreamRelation attrs eventS'))
 {-    AlternativePlan first remainder () -> do
       -- catch cache miss exception- the cache entry may have been deleted
       let initOptions = first : NE.init remainder
@@ -513,7 +691,7 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
   -}                         
 
 relationTrue :: (MonadIO m, Stream.MonadAsync m) => StreamRelation m
-relationTrue = StreamRelation mempty (Stream.fromList [RelationTuple mempty mempty])
+relationTrue = StreamRelation mempty (Stream.fromList [TupleEvent (RelationTuple mempty mempty)])
 
 relationFalse :: (MonadIO m, Stream.MonadAsync m) => StreamRelation m
 relationFalse = StreamRelation mempty (Stream.fromList [])
@@ -521,6 +699,14 @@ relationFalse = StreamRelation mempty (Stream.fromList [])
 tuplesHashSet :: MonadIO m => Stream m RelationTuple -> m (HS.HashSet RelationTuple)
 tuplesHashSet =
   Stream.foldr HS.insert mempty
+
+instance Pretty PlanNodeExecutionInfo where
+  pretty (ServedFromMemoryCacheExecutionInfo tupCount) =
+    "ServedFromMemoryCache:" <+> pretty tupCount <+> "tuples"
+  pretty NotExecutedExecutionInfo =
+    "NotExecuted"
+  pretty (ProcessedTupleCountExecutionInfo tupCount) =
+    "ProcessedTupleCount:" <+> pretty tupCount
 
 instance Pretty Attributes where
   pretty attrs = encloseSep "{" "}" "," (map pretty (V.toList (attributesVec attrs)))
