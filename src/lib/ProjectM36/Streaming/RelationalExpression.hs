@@ -22,6 +22,7 @@ import Streamly.Data.Stream (Stream)
 import qualified Streamly.Data.Stream as Stream
 import qualified Streamly.Data.Stream.Prelude as Stream
 import qualified Streamly.Data.Fold as Fold
+import qualified Streamly.Data.Scanl as Scanl
 import qualified Streamly.Internal.Data.Stream as SD
 import qualified Streamly.Data.StreamK as StreamK
 import Prettyprinter
@@ -274,7 +275,7 @@ tupleStreamWithPlan ::
   Stream m StreamEvent
 tupleStreamWithPlan mkPlan tupS =
   Stream.mapMaybe id $
-    Stream.scanl (fmap snd (Fold.foldl' step (0 :: Int, Nothing))) $
+    Stream.scanl (fmap snd (Scanl.mkScanl step (0 :: Int, Nothing))) $
       Stream.append (fmap Just tupS) (Stream.fromList [Nothing])
   where
     step (!cnt, _) (Just tup) =
@@ -294,7 +295,7 @@ streamRelationMap ::
 streamRelationMap newAttrs fun wrapPlan (StreamRelation _ eventSIn) =
   StreamRelation newAttrs $
     Stream.mapMaybe id $
-      Stream.scanl (fmap snd (Fold.foldlM' step (pure (0 :: Int, Nothing)))) eventSIn
+      Stream.scanl (fmap snd (Scanl.mkScanlM step (pure (0 :: Int, Nothing)))) eventSIn
   where
     step (!cnt, _) (TupleEvent tup) = do
       tup' <- fun tup
@@ -313,7 +314,7 @@ filterEventStreamM ::
   Stream m StreamEvent
 filterEventStreamM predM wrapPlan eventSIn =
   Stream.mapMaybe id $
-    Stream.scanl (fmap snd (Fold.foldlM' step (pure (0 :: Int, Nothing)))) eventSIn
+    Stream.scanl (fmap snd (Scanl.mkScanlM step (pure (0 :: Int, Nothing)))) eventSIn
   where
     step (!cnt, _) (TupleEvent tup) = do
       keep <- predM tup
@@ -334,7 +335,7 @@ concatMapEventStream ::
   Stream m StreamEvent
 concatMapEventStream expandTuple wrapPlan eventSIn =
   Stream.concatMap Stream.fromList $
-    Stream.scanl (fmap snd (Fold.foldl' step (0 :: Int, []))) eventSIn
+    Stream.scanl (fmap snd (Scanl.mkScanl step (0 :: Int, []))) eventSIn
   where
     step (!cnt, _) (TupleEvent tup) =
       let expanded = expandTuple tup
@@ -495,7 +496,7 @@ executePlan plan ctxTuples gfEnv cacheKeyBlackList cache = do
                               (cnt, Nothing, Just pB, Nothing)
                     getOut (_, _, _, out) = out
                     eventS' = Stream.mapMaybe id $
-                      Stream.scanl (fmap getOut (Fold.foldl' step (0 :: Int, Nothing, Nothing, Nothing))) merged
+                      Stream.scanl (fmap getOut (Scanl.mkScanl step (0 :: Int, Nothing, Nothing, Nothing))) merged
                 pure (Right (StreamRelation attrsA eventS'))
     EqualTupleStreamsPlan exprA exprB () orig -> do
       checkCacheOr $ do
