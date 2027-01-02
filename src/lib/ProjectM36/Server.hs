@@ -229,6 +229,15 @@ initialServerState dbName conn =
   StmMap.insert conn dbName dbmap
   pure (ServerState { stateDBMap = dbmap, stateClientMap = clientMap })
 
+-- | Populate the LLM API key from the OPENAI_API_KEY environment variable, if set.
+-- The API key can never be passed through CLI args for security reasons (to not show up in process viewers).
+llmConfigWithEnvApiKey :: Maybe LLMConfig -> IO (Maybe LLMConfig)
+llmConfigWithEnvApiKey mConf = do
+  mApiKey <- lookupEnv "OPENAI_API_KEY"
+  pure $ case (mApiKey, mConf) of
+    (Just apiKey', Just conf) -> Just (conf { apiKey = Just (T.pack apiKey') })
+    (_, conf) -> conf
+
 -- | A synchronous function to start the project-m36 daemon given an appropriate 'ServerConfig'. Note that this function only returns if the server exits. Returns False if the daemon exited due to an error. If the second argument is not Nothing, the port is put after the server is ready to service the port.
 launchServer :: ServerConfig -> Maybe (MVar SockAddr) -> IO Bool
 launchServer daemonConfig mAddr = do
@@ -238,12 +247,7 @@ launchServer daemonConfig mAddr = do
     pure False
     else do
       rando <- initStdGen
-      llmConfig' <- do
-        -- the api key can never be passed through cli args for security reasons (to not show up in process viewers)
-        mApiKey <- lookupEnv "OPENAI_API_KEY"
-        pure $ case (mApiKey, llmConfig daemonConfig)  of
-          (Just apiKey', Just conf) -> Just (conf { apiKey = Just (T.pack apiKey') })
-          (_, conf) -> conf
+      llmConfig' <- llmConfigWithEnvApiKey (llmConfig daemonConfig)
       econn <- connectProjectM36 (InProcessConnectionInfo (persistenceStrategy daemonConfig) loggingNotificationCallback (ghcPkgPaths daemonConfig) basicDatabaseContext rando "admin" llmConfig')
       case econn of 
         Left err -> do      

@@ -14,7 +14,7 @@ import ProjectM36.Relation.Show.Term -- probably want to display dataframes inst
 import ProjectM36.Error
 import Options.Applicative 
 import ProjectM36.Server.ParseArgs
-import ProjectM36.Server (checkFSType, checkFSErrorMsg)
+import ProjectM36.Server (checkFSType, checkFSErrorMsg, llmConfigWithEnvApiKey)
 import Data.Maybe (fromMaybe)
 import GHC.IO.Encoding
 import Control.Monad (when)
@@ -118,7 +118,12 @@ type ExecUserInput = C.SessionId -> C.Connection -> Maybe PromptLength -> T.Text
 mainLoop :: IO () -> HistoryFilePath -> ReprLoopEvaluator -> MakePrompt -> ExecUserInput -> ResolvedDatabaseContext -> IO ()
 mainLoop printWelcome historyFilePath reprLoopEvaluator promptText execUserInput defaultDBContext = do
   setLocaleIfNecessary
-  interpreterConfig <- execParser opts
+  parsedConfig <- execParser opts
+  interpreterConfig <- case parsedConfig of
+    LocalInterpreterConfig pStrategy headn directExec ghcPkgPaths checkFS roleName mLlmConfig -> do
+      mLlmConfig' <- llmConfigWithEnvApiKey mLlmConfig
+      pure (LocalInterpreterConfig pStrategy headn directExec ghcPkgPaths checkFS roleName mLlmConfig')
+    remote@RemoteInterpreterConfig{} -> pure remote
   rando <- initStdGen
   let connInfo = connectionInfoForConfig interpreterConfig defaultDBContext rando
   fscheck <- checkFSType (checkFSForConfig interpreterConfig) (fromMaybe NoPersistence (persistenceStrategyForConfig interpreterConfig))

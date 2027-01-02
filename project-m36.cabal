@@ -253,6 +253,7 @@ Library
                      ProjectM36.Streaming.Tuple,
                      ProjectM36.Streaming.RelationalExpression,
                      ProjectM36.Streaming.RelationalExpression.Types,
+                     ProjectM36.Streaming.RelationalExpression.Json,
                      ProjectM36.RelationalExpression.Types,
                      ProjectM36.Cache.RelationalExprCache,
                      ProjectM36.Cache.Tuple,

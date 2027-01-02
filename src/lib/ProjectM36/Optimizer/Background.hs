@@ -9,10 +9,11 @@ import Control.Monad
 import Control.Concurrent
 import Control.Monad.IO.Class
 import Data.Text
-import Control.Monad.Prompt.Effect (context, defaultPromptConfig, runPromptResultEff)
+import Control.Monad.Prompt.Effect (context, defaultPromptConfig, runPromptResultEff, debugLog)
 import Control.Monad.Prompt
 import Control.Monad.Prompt.Baikai
 import Control.Concurrent.STM
+import qualified Data.Text.IO as TIO
 
 data BackgroundOptimizer = BackgroundOptimizer {
   bgo_threadId :: ThreadId,
@@ -52,7 +53,8 @@ bgloop :: TBQueue OptimizerMessage -> LLMConfig -> IO ()
 bgloop q config = do
   -- TODO: run the LLM prompt to retain LLM context
   backend <- openAICompatBackend (url config) (model config) (apiKey config)
-  void $ runPromptResultEff backend defaultPromptConfig $ do
+  let promptConfig = defaultPromptConfig { debugLog = Just TIO.putStrLn }
+  void $ runPromptResultEff backend promptConfig $ do
     let oneTaskLoop = do
           --read from the job queue
           msg <- liftIO $ atomically $ readTBQueue q
